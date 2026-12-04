@@ -139,7 +139,9 @@ class BrowseViewModel @Inject constructor(
         if (s.loading || s.endReached || loadJob?.isActive == true) return
         loadJob = viewModelScope.launch {
             val more = repository.page(s.spec, PAGE, s.rows.size)
-            _state.value = _state.value.copy(rows = _state.value.rows + more, endReached = more.size < PAGE)
+            // Offset paging can repeat a row when the catalog changes in between; the grid's keys must stay unique.
+            val rows = (_state.value.rows + more).distinctBy { it.file.id }
+            _state.value = _state.value.copy(rows = rows, endReached = more.size < PAGE)
         }
     }
 

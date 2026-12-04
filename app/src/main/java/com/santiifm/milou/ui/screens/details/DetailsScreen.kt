@@ -82,11 +82,12 @@ fun DetailsScreen(
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth > 560.dp
+        val coverWidth = maxWidth * 0.32f
         Row(Modifier.fillMaxSize().padding(16.dp)) {
             if (wide) {
                 CoverImage(
                     file, label,
-                    modifier = Modifier.width(maxWidth * 0.32f).aspectRatio(0.8f).clip(RoundedCornerShape(12.dp)),
+                    modifier = Modifier.width(coverWidth).aspectRatio(0.8f).clip(RoundedCornerShape(12.dp)),
                 )
                 Spacer(Modifier.width(20.dp))
             }
