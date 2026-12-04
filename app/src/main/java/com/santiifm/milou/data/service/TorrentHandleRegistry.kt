@@ -118,6 +118,11 @@ class TorrentHandleRegistry @Inject constructor(
             
             val swigParams = params.swig()
             swigParams.save_path = torrentDataDir.absolutePath
+            // Milou r: upload mode until a download sets its file priorities (TorrentDownloadService.startDownload).
+            // Otherwise libtorrent starts on every file the moment the metadata arrives, before waitForMetadata
+            // can set them to IGNORE, and leaves pieces of other games in the cache. The metadata itself still
+            // comes in (it isn't a piece download).
+            swigParams.flags = swigParams.flags.or_(org.libtorrent4j.TorrentFlags.UPLOAD_MODE)
 
             val ec = org.libtorrent4j.swig.error_code()
             val swigHandle = try {

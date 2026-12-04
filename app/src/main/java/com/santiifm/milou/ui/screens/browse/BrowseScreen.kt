@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -186,7 +187,7 @@ fun BrowseScreen(
                     leadingIcon = { Icon(painterResource(R.drawable.ic_search), contentDescription = null) },
                     trailingIcon = {
                         if (state.spec.query.isNotEmpty()) {
-                            IconButton(onClick = { viewModel.setQuery("") }) {
+                            IconButton(onClick = { viewModel.setQuery("") }, modifier = Modifier.focusRing(CircleShape)) {
                                 Icon(painterResource(R.drawable.ic_clear_filter), contentDescription = "Clear search")
                             }
                         }
@@ -200,14 +201,17 @@ fun BrowseScreen(
                 )
                 Spacer(Modifier.width(8.dp))
                 SortButton(state.spec.sort, state.spec.ascending, viewModel::setSort)
-                IconButton(onClick = { viewModel.setGrid(!state.grid) }) {
+                IconButton(onClick = { viewModel.setGrid(!state.grid) }, modifier = Modifier.focusRing(CircleShape)) {
                     Icon(
                         painterResource(if (state.grid) R.drawable.ic_view_list else R.drawable.ic_grid_view),
                         contentDescription = if (state.grid) "Show as list" else "Show as grid",
                     )
                 }
                 BadgedBox(badge = { if (state.spec.activeCount > 0) Badge { Text("${state.spec.activeCount}") } }) {
-                    IconButton(onClick = { showFilters = !showFilters }, modifier = Modifier.focusRequester(filterButtonFocus)) {
+                    IconButton(
+                        onClick = { showFilters = !showFilters },
+                        modifier = Modifier.focusRequester(filterButtonFocus).focusRing(CircleShape),
+                    ) {
                         Icon(painterResource(R.drawable.ic_filter), contentDescription = "Filters (X)")
                     }
                 }
