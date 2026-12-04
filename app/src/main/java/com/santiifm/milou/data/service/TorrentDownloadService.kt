@@ -36,7 +36,7 @@ class TorrentDownloadService @Inject constructor(
 
     fun getFileInfo(fileName: String): TorrentFileInfo? = fileInfoCache[fileName]
 
-    suspend fun startDownload(file: DownloadableFileEntity) = withContext(Dispatchers.IO) {
+    suspend fun startDownload(file: DownloadableFileEntity, requireSafDir: Boolean = true) = withContext(Dispatchers.IO) {
         val magnet = file.torrentMagnet
             ?: throw IllegalArgumentException("No torrentMagnet on ${file.fileName}")
         val fileIndex = file.torrentFileIndex
@@ -62,14 +62,17 @@ class TorrentDownloadService @Inject constructor(
             return@withContext
         }
 
-        val downloadDirUri = downloadFileManager.getDownloadDirectoryUri(file)
-        val subPath = downloadFileManager.getSubPath(file)
+        // Milou r: installs into the ROM library don't need the SAF download folder.
+        if (requireSafDir) {
+            val downloadDirUri = downloadFileManager.getDownloadDirectoryUri(file)
+            val subPath = downloadFileManager.getSubPath(file)
 
-        val finalDir = StorageHelper.createDirectory(context, downloadDirUri.toString(), subPath)
-        if (finalDir == null) {
-            Log.e(TAG, "Could not create/access download directory")
-            progressTracker.updateDownloadStatus(file.fileName, DownloadStatus.FAILED)
-            return@withContext
+            val finalDir = StorageHelper.createDirectory(context, downloadDirUri.toString(), subPath)
+            if (finalDir == null) {
+                Log.e(TAG, "Could not create/access download directory")
+                progressTracker.updateDownloadStatus(file.fileName, DownloadStatus.FAILED)
+                return@withContext
+            }
         }
 
         // Cache file path/size before tracking so moveTorrentFile can find the file

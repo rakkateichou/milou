@@ -4,7 +4,16 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.util.Log
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.disk.DiskCache
+import coil3.memory.MemoryCache
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.crossfade
+import com.santiifm.milou.data.local.dao.LibraryDao
 import dagger.hilt.android.HiltAndroidApp
+import okio.Path.Companion.toOkioPath
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -14,7 +23,10 @@ import java.io.File
 import javax.inject.Inject
 
 @HiltAndroidApp
-class MilouApplication : Application() {
+class MilouApplication : Application(), SingletonImageLoader.Factory {
+
+    @Inject
+    lateinit var libraryDao: LibraryDao
     
     @Inject
     lateinit var versionCheckerService: com.santiifm.milou.data.service.VersionCheckerService
@@ -61,8 +73,11 @@ class MilouApplication : Application() {
      * they could finish copying to the user's storage and clean up after themselves.
      * Safe to run at startup because no downloads are active yet.
      */
-    private fun clearStaleCache() {
-        listOf("extraction_temp", "torrent_data").forEach { dir ->
+    private suspend fun clearStaleCache() {
+        // Milou r: keep partial downloads while the queue still has unfinished ones, so they resume.
+        val pending = try { libraryDao.pendingQueue().isNotEmpty() } catch (e: Exception) { false }
+        val dirs = if (pending) listOf("extraction_temp") else listOf("extraction_temp", "torrent_data", "http_data")
+        dirs.forEach { dir ->
             val cacheDir = File(cacheDir, dir)
             if (cacheDir.exists()) {
                 cacheDir.deleteRecursively()
@@ -70,6 +85,20 @@ class MilouApplication : Application() {
             }
         }
     }
+
+    /** Milou r: box art, cached on disk so the grid works offline once seen. */
+    override fun newImageLoader(context: PlatformContext): ImageLoader =
+        ImageLoader.Builder(context)
+            .components { add(OkHttpNetworkFetcherFactory()) }
+            .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.2).build() }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(context.cacheDir.resolve("covers").toOkioPath())
+                    .maxSizeBytes(400L * 1024 * 1024)
+                    .build()
+            }
+            .crossfade(true)
+            .build()
 
     companion object {
         const val DOWNLOAD_CHANNEL_ID = "download_channel"

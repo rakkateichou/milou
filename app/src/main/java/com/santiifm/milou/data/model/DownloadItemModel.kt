@@ -41,7 +41,10 @@ data class DownloadItemModel(
     val progress: Float, // 0f..1f
     val fileSize: Long, // bytes
     val downloadedBytes: Long = 0L, // bytes downloaded so far
-    val status: DownloadStatus
+    val status: DownloadStatus,
+    // Milou r: where it was installed, or why it failed.
+    val message: String? = null,
+    val consoleId: String = "",
 )
 fun DownloadItemModel.getStatusAssets(): StatusAssets = when (status) {
     DownloadStatus.DOWNLOADING ->

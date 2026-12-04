@@ -4,7 +4,16 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
+import com.santiifm.milou.core.install.InstallPlanner
+import com.santiifm.milou.data.library.InstallOutcome
+import com.santiifm.milou.data.library.LibraryInstaller
+import com.santiifm.milou.data.library.LibraryLocator
+import com.santiifm.milou.data.local.dao.BrowseDao
+import com.santiifm.milou.data.local.dao.LibraryDao
 import com.santiifm.milou.data.local.entity.DownloadableFileEntity
+import com.santiifm.milou.data.local.entity.QueueEntity
+import com.santiifm.milou.data.local.entity.leafName
+import com.santiifm.milou.util.FileSizeFormat
 import com.santiifm.milou.data.model.DownloadItemModel
 import com.santiifm.milou.data.model.DownloadStatus
 import com.santiifm.milou.data.repository.SettingsRepository
@@ -44,7 +53,12 @@ class DownloadService @Inject constructor(
     private val downloadProgressTracker: DownloadProgressTracker,
     private val downloadFileManager: DownloadFileManager,
     private val torrentDownloadService: TorrentDownloadService,
-    private val torrentHandleRegistry: TorrentHandleRegistry
+    private val torrentHandleRegistry: TorrentHandleRegistry,
+    // Milou r: the ROM library and the persistent queue.
+    private val libraryLocator: LibraryLocator,
+    private val libraryInstaller: LibraryInstaller,
+    private val libraryDao: LibraryDao,
+    private val browseDao: BrowseDao
 ) {
     val downloads: StateFlow<List<DownloadItemModel>> = downloadProgressTracker.downloads
 
@@ -67,35 +81,121 @@ class DownloadService @Inject constructor(
     }
 
     fun startDownload(file: DownloadableFileEntity) {
+        // Milou r: one entry per file — starting it again replaces a finished/failed entry instead of adding a twin.
+        if (downloadJobs.containsKey(file.fileName)) return
+        if (downloadProgressTracker.getDownloads().any { it.fileName == file.fileName }) {
+            downloadProgressTracker.removeDownload(file.fileName)
+        }
         downloadProgressTracker.addDownload(downloadFileManager.createDownloadItem(file))
         downloadEntities[file.fileName] = file
+        persistQueue(file, QUEUE_QUEUED, null, newEntry = true)
         startForegroundService()
+        launchJob(file, "Download")
+    }
 
+    private fun launchJob(file: DownloadableFileEntity, what: String) {
         val job = serviceScope.launch {
             try {
                 downloadSemaphore.withPermit {
                     // Brief delay to allow the foreground service and initial UI state to settle
                     // before network/torrent activity begins.
                     delay(1000L)
+                    persistQueue(file, QUEUE_ACTIVE, null)
+                    checkCacheSpace(file)
                     if (file.isTorrent) performTorrentDownload(file)
                     else performHttpDownload(file)
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 updateStatus(file.fileName, DownloadStatus.STOPPED)
+                persistQueue(file, QUEUE_STOPPED, null)
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Download failed for ${file.fileName}: ${e.message}")
-                updateStatus(file.fileName, DownloadStatus.FAILED)
+                Log.e(TAG, "$what failed for ${file.fileName}: ${e.message}")
+                fail(file, e.message)
             } finally {
                 downloadJobs.remove(file.fileName)
+                checkServiceLifecycle()
             }
         }
         downloadJobs[file.fileName] = job
     }
 
+    /** Milou r: restores the queue saved before the app was closed: resumes unfinished downloads, lists failed ones. */
+    suspend fun restoreQueue() {
+        for (entry in libraryDao.allQueue()) {
+            val file = browseDao.byFileName(entry.consoleId, entry.fileName)
+            if (file == null || entry.state == QUEUE_DONE) {
+                libraryDao.deleteQueue(entry.consoleId, entry.fileName)
+                continue
+            }
+            if (downloadEntities.containsKey(file.fileName)) continue
+            when (entry.state) {
+                QUEUE_QUEUED, QUEUE_ACTIVE -> startDownload(file)
+                else -> {
+                    downloadEntities[file.fileName] = file
+                    downloadProgressTracker.addDownload(
+                        downloadFileManager.createDownloadItem(file).copy(
+                            status = if (entry.state == QUEUE_FAILED) DownloadStatus.FAILED else DownloadStatus.STOPPED,
+                            message = entry.message
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun persistQueue(file: DownloadableFileEntity, state: String, message: String?, newEntry: Boolean = false) {
+        serviceScope.launch {
+            try {
+                if (state == QUEUE_DONE) libraryDao.deleteQueue(file.consoleId, file.fileName)
+                else if (newEntry) libraryDao.putQueue(QueueEntity(file.consoleId, file.fileName, System.currentTimeMillis(), state, message))
+                else libraryDao.setQueueState(file.consoleId, file.fileName, state, message)
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not save the queue: ${e.message}")
+            }
+        }
+    }
+
+    private fun fail(file: DownloadableFileEntity, message: String?) {
+        updateStatus(file.fileName, DownloadStatus.FAILED)
+        downloadProgressTracker.setMessage(file.fileName, message)
+        persistQueue(file, QUEUE_FAILED, message)
+    }
+
+    private fun succeed(file: DownloadableFileEntity, message: String?) {
+        downloadProgressTracker.setMessage(file.fileName, message)
+        updateStatus(file.fileName, DownloadStatus.COMPLETED)
+        persistQueue(file, QUEUE_DONE, message)
+    }
+
+    /** Milou r: fail early, with a reason, rather than half way through a 4 GB download. */
+    private fun checkCacheSpace(file: DownloadableFileEntity) {
+        val archive = InstallPlanner.isArchive(file.leafName)
+        val needed = file.fileSize + (if (archive) file.fileSize else 0L) + (64L shl 20)
+        val free = context.cacheDir.usableSpace
+        if (file.fileSize > 0 && needed > free) {
+            throw IllegalStateException("Not enough space: needs about ${FileSizeFormat.format(needed)}, ${FileSizeFormat.format(free)} free")
+        }
+    }
+
+    /** Milou r: installs a finished download into the ROM library. */
+    private suspend fun installIntoLibrary(file: DownloadableFileEntity, source: File) {
+        updateStatus(file.fileName, if (InstallPlanner.isArchive(file.leafName)) DownloadStatus.UNZIPPING else DownloadStatus.COPYING)
+        downloadProgressTracker.setStepProgress(file.fileName, 0f)
+        when (val outcome = libraryInstaller.install(file, source) { downloadProgressTracker.setStepProgress(file.fileName, it) }) {
+            is InstallOutcome.Installed -> succeed(file, "Installed: ${outcome.summary}")
+            is InstallOutcome.QueueDiscs -> {
+                succeed(file, outcome.summary)
+                outcome.discs.forEach { startDownload(it) }
+            }
+            is InstallOutcome.Failed -> fail(file, outcome.reason)
+        }
+    }
+
     fun cancelDownload(fileName: String) {
         downloadJobs.remove(fileName)?.cancel()
         val entity = downloadEntities[fileName] ?: return
+        persistQueue(entity, QUEUE_STOPPED, null)
         serviceScope.launch {
             if (entity.isTorrent) torrentDownloadService.cancelDownload(entity)
             else updateStatus(fileName, DownloadStatus.STOPPED)
@@ -107,25 +207,10 @@ class DownloadService @Inject constructor(
         val entity = downloadEntities[fileName] ?: return
         // Reset the existing list entry in place — calling startDownload would add a duplicate.
         downloadProgressTracker.resetDownloadForRetry(fileName)
+        downloadProgressTracker.setMessage(fileName, null)
+        persistQueue(entity, QUEUE_QUEUED, null, newEntry = true)
         startForegroundService()
-        val job = serviceScope.launch {
-            try {
-                downloadSemaphore.withPermit {
-                    delay(1000L)
-                    if (entity.isTorrent) performTorrentDownload(entity)
-                    else performHttpDownload(entity)
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                updateStatus(entity.fileName, DownloadStatus.STOPPED)
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Retry failed for ${entity.fileName}: ${e.message}")
-                updateStatus(entity.fileName, DownloadStatus.FAILED)
-            } finally {
-                downloadJobs.remove(entity.fileName)
-            }
-        }
-        downloadJobs[entity.fileName] = job
+        launchJob(entity, "Retry")
     }
 
     fun deleteDownload(fileName: String, deleteFile: Boolean = false) {
@@ -134,7 +219,11 @@ class DownloadService @Inject constructor(
         val extracted = extractedFilesMap.remove(fileName) ?: emptyList()
         serviceScope.launch {
             if (entity?.isTorrent == true) torrentDownloadService.cancelDownload(entity)
-            if (deleteFile && entity != null) downloadFileManager.deleteFileByName(entity, true, extracted)
+            if (entity != null) libraryDao.deleteQueue(entity.consoleId, entity.fileName)
+            if (deleteFile && entity != null) {
+                // Milou r: library installs are removed by what was recorded at install time.
+                if (!libraryInstaller.uninstall(entity)) downloadFileManager.deleteFileByName(entity, true, extracted)
+            }
         }
         downloadProgressTracker.removeDownload(fileName)
     }
@@ -148,7 +237,7 @@ class DownloadService @Inject constructor(
 
     private suspend fun performTorrentDownload(file: DownloadableFileEntity) {
         Log.d(TAG, "Starting torrent download for ${file.fileName}")
-        torrentDownloadService.startDownload(file)
+        torrentDownloadService.startDownload(file, requireSafDir = !libraryLocator.libraryModeActive())
 
         // Collect just this file's status as a distinct flow instead of polling the full
         // downloads list on every tick — O(1) vs O(n) and no busy-wait sleep.
@@ -158,7 +247,7 @@ class DownloadService @Inject constructor(
             .first { it == DownloadStatus.COMPLETED || it == DownloadStatus.FAILED || it == DownloadStatus.STOPPED }
 
         when (finalStatus) {
-            DownloadStatus.FAILED  -> { Log.e(TAG, "Torrent FAILED: ${file.fileName}"); return }
+            DownloadStatus.FAILED  -> { Log.e(TAG, "Torrent FAILED: ${file.fileName}"); persistQueue(file, QUEUE_FAILED, null); return }
             DownloadStatus.STOPPED -> { Log.i(TAG, "Torrent STOPPED: ${file.fileName}"); return }
             else -> moveTorrentFile(file)
         }
@@ -166,8 +255,9 @@ class DownloadService @Inject constructor(
 
     private suspend fun moveTorrentFile(file: DownloadableFileEntity) {
         try {
-            val downloadDirUri = downloadFileManager.getDownloadDirectoryUri(file)
-            if (downloadDirUri == android.net.Uri.EMPTY)
+            val libraryMode = libraryLocator.libraryModeActive()
+            val downloadDirUri = if (libraryMode) android.net.Uri.EMPTY else downloadFileManager.getDownloadDirectoryUri(file)
+            if (!libraryMode && downloadDirUri == android.net.Uri.EMPTY)
                 throw Exception("Download directory not configured or no longer accessible.")
 
             // Use the info cached at download-start time so this works even if the handle was
@@ -197,6 +287,15 @@ class DownloadService @Inject constructor(
             }
             if (internalFile.length() < expectedSize) {
                 Log.w(TAG, "Disk flush incomplete for ${file.fileName}: ${internalFile.length()}/$expectedSize bytes written")
+            }
+
+            if (libraryMode) {
+                installIntoLibrary(file, internalFile)
+                internalFile.delete()
+                internalFile.parentFile?.takeIf { it.list()?.isEmpty() == true }?.delete()
+                torrentDownloadService.finishDownload(file)
+                checkServiceLifecycle()
+                return
             }
 
             val subPath = downloadFileManager.getSubPath(file)
@@ -235,12 +334,12 @@ class DownloadService @Inject constructor(
             torrentDownloadService.finishDownload(file)
 
             Log.i(TAG, "Torrent processed successfully: ${file.fileName}")
-            updateStatus(file.fileName, DownloadStatus.COMPLETED)
+            succeed(file, null)
             checkServiceLifecycle()
 
         } catch (e: Exception) {
             Log.e(TAG, "Error processing torrent file for ${file.fileName}: ${e.message}", e)
-            updateStatus(file.fileName, DownloadStatus.FAILED)
+            fail(file, e.message)
         }
     }
 
@@ -259,7 +358,33 @@ class DownloadService @Inject constructor(
         }
     }
 
+    /** Milou r: in library mode HTTP downloads go to the cache first, then into the library. */
+    private suspend fun performHttpDownloadToLibrary(file: DownloadableFileEntity) {
+        var speedLimit = settingsRepository.limitSpeed.first()
+        val speedLimitJob = downloadSpeedController.createSpeedLimiter { speedLimit = it }
+        val target = File(context.cacheDir, "http_data/" + InstallPlanner.safeName(file.leafName))
+        target.parentFile?.mkdirs()
+        try {
+            val connection = downloadHttpClient.createConnection(file.downloadUrl)
+            val contentLength = connection.contentLengthLong
+            connection.inputStream.use { input ->
+                BufferedOutputStream(target.outputStream(), Constants.BUFFER_SIZE).use { out ->
+                    streamWithProgress(input, out, file, speedLimit, contentLength)
+                }
+            }
+            if (downloadJobs[file.fileName]?.isCancelled == true) return
+            installIntoLibrary(file, target)
+        } finally {
+            speedLimitJob.cancel()
+            target.delete()
+        }
+    }
+
     private suspend fun performHttpDownloadAttempt(file: DownloadableFileEntity) {
+        if (libraryLocator.libraryModeActive()) {
+            performHttpDownloadToLibrary(file)
+            return
+        }
         val downloadDirUri = downloadFileManager.getDownloadDirectoryUri(file)
         if (downloadDirUri == android.net.Uri.EMPTY)
             throw Exception("Download directory not configured or no longer accessible.")
@@ -357,7 +482,7 @@ class DownloadService @Inject constructor(
         subPath: String
     ) {
         if (!ArchiveUtils.isExtractable(file.fileExtension) || !settingsRepository.autoUnzip.first()) {
-            updateStatus(file.fileName, DownloadStatus.COMPLETED)
+            succeed(file, null)
             checkServiceLifecycle()
             return
         }
@@ -375,12 +500,20 @@ class DownloadService @Inject constructor(
         } catch (e: Exception) {
             Log.e(TAG, "Extraction failed for ${file.fileName}: ${e.message}")
         }
-        updateStatus(file.fileName, DownloadStatus.COMPLETED)
+        succeed(file, null)
         checkServiceLifecycle()
     }
 
-    private suspend fun updateStatus(fileName: String, status: DownloadStatus) =
+    private fun updateStatus(fileName: String, status: DownloadStatus) =
         downloadProgressTracker.updateDownloadStatus(fileName, status)
+
+    companion object {
+        const val QUEUE_QUEUED = "QUEUED"
+        const val QUEUE_ACTIVE = "ACTIVE"
+        const val QUEUE_DONE = "DONE"
+        const val QUEUE_FAILED = "FAILED"
+        const val QUEUE_STOPPED = "STOPPED"
+    }
 
     private fun startForegroundService() {
         context.startForegroundService(Intent(context, DownloadForegroundService::class.java).apply {

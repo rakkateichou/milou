@@ -3,7 +3,9 @@ package com.santiifm.milou.di
 import android.content.Context
 import androidx.room.Room
 import com.santiifm.milou.data.local.MilouDatabase
+import com.santiifm.milou.data.local.dao.BrowseDao
 import com.santiifm.milou.data.local.dao.ConsoleDao
+import com.santiifm.milou.data.local.dao.LibraryDao
 import com.santiifm.milou.data.local.dao.DownloadableFileDao
 import com.santiifm.milou.data.local.dao.ManufacturerDao
 import com.santiifm.milou.data.local.SettingsDataStore
@@ -27,7 +29,7 @@ object DatabaseModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): MilouDatabase =
         Room.databaseBuilder(context, MilouDatabase::class.java, "milou_db")
-            .addMigrations(MilouDatabase.MIGRATION_1_2)
+            .addMigrations(MilouDatabase.MIGRATION_1_2, MilouDatabase.MIGRATION_2_3)
             .build()
 
     @Provides
@@ -38,6 +40,12 @@ object DatabaseModule {
 
     @Provides
     fun provideManufacturerDao(db: MilouDatabase): ManufacturerDao = db.manufacturerDao()
+
+    @Provides
+    fun provideBrowseDao(db: MilouDatabase): BrowseDao = db.browseDao()
+
+    @Provides
+    fun provideLibraryDao(db: MilouDatabase): LibraryDao = db.libraryDao()
 
     @Provides
     @Singleton

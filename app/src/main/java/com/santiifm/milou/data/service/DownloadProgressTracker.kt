@@ -46,6 +46,20 @@ class DownloadProgressTracker @Inject constructor() {
         }
     }
 
+    /** Milou r: a line under the item (install location, failure reason). */
+    fun setMessage(fileName: String, message: String?) {
+        _downloads.update { list -> list.map { if (it.fileName == fileName) it.copy(message = message) else it } }
+    }
+
+    /** Milou r: progress of an install step (extracting, copying), without touching the download speed. */
+    fun setStepProgress(fileName: String, progress: Float) {
+        val now = System.currentTimeMillis()
+        val last = lastUpdateTimes[fileName] ?: 0L
+        if (progress < 1f && now - last < Constants.PROGRESS_UPDATE_INTERVAL_MS) return
+        lastUpdateTimes[fileName] = now
+        _downloads.update { list -> list.map { if (it.fileName == fileName) it.copy(progress = progress.coerceIn(0f, 1f)) else it } }
+    }
+
     fun addDownload(downloadItem: DownloadItemModel) {
         _downloads.update { it + downloadItem }
     }

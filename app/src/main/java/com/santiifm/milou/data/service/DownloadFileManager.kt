@@ -35,7 +35,8 @@ class DownloadFileManager @Inject constructor(
             progress = 0f,
             status = DownloadStatus.DOWNLOADING,
             downloadedBytes = 0L,
-            fileSize = file.fileSize
+            fileSize = file.fileSize,
+            consoleId = file.consoleId
         )
     }
 

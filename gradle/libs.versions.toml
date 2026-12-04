@@ -23,6 +23,7 @@ roomCommonJvm = "2.8.4"
 roomKtx = "2.8.4"
 jsoup = "1.22.1"
 sevenZipJBinding = "Release-16.02-2.03"
+coil = "3.3.0"
 
 [libraries]
 # Core Android
@@ -66,6 +67,10 @@ androidx-room-compiler = { group = "androidx.room", name = "room-compiler", vers
 
 # Web Scraping
 jsoup = { module = "org.jsoup:jsoup", version.ref = "jsoup" }
+
+# Milou r: box art
+coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
+coil-network-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version.ref = "coil" }
 
 # Archive Processing
 seven-zip-jbinding = { module = "com.github.omicronapps:7-Zip-JBinding-4Android", version.ref = "sevenZipJBinding" }

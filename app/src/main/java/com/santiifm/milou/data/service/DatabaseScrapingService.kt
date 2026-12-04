@@ -3,6 +3,7 @@ package com.santiifm.milou.data.service
 import com.santiifm.milou.data.local.dao.DownloadableFileDao
 import com.santiifm.milou.data.local.entity.DownloadableFileEntity
 import com.santiifm.milou.data.local.entity.FileTagEntity
+import com.santiifm.milou.data.local.entity.withRomInfo
 import com.santiifm.milou.data.model.Manufacturer
 import com.santiifm.milou.util.FileParsingUtils
 import com.santiifm.milou.util.HttpHeadersUtils
@@ -76,7 +77,8 @@ class DatabaseScrapingService @Inject constructor(
                 continue
             }
 
-            val (fileEntity, tagEntities) = FileParsingUtils.parseFileFromRow(row, baseUrl, consoleId)
+            val (rawEntity, tagEntities) = FileParsingUtils.parseFileFromRow(row, baseUrl, consoleId)
+            val fileEntity = rawEntity?.withRomInfo(contentType.name)
             if (fileEntity != null) {
                 val contentTypeTag = FileTagEntity(
                     fileId = fileEntity.id,

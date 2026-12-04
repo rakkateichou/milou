@@ -113,6 +113,8 @@ dependencies {
     implementation(libs.jsoup)
     implementation(libs.seven.zip.jbinding)
     implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
 
     // libtorrent4j
     implementation(libs.libtorrent4j.android.arm64.v8a)

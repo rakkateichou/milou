@@ -3,40 +3,66 @@ package com.santiifm.milou
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.navigation.NavController
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.santiifm.milou.ui.components.MilouFAB
+import androidx.navigation.navArgument
 import com.santiifm.milou.ui.components.MilouTopBar
 import com.santiifm.milou.ui.navigation.NavRoutes
+import com.santiifm.milou.ui.screens.AppViewModel
+import com.santiifm.milou.ui.screens.browse.BrowseScreen
 import com.santiifm.milou.ui.screens.contact.ContactScreen
+import com.santiifm.milou.ui.screens.details.DetailsScreen
 import com.santiifm.milou.ui.screens.download.DownloadScreen
-import com.santiifm.milou.ui.screens.home.HomeScreen
 import com.santiifm.milou.ui.screens.settings.SettingsScreen
 import com.santiifm.milou.ui.screens.sources.SourcesScreen
 import com.santiifm.milou.ui.screens.sources.SourcesViewModel
 import com.santiifm.milou.ui.theme.MilouTheme
 import dagger.hilt.android.AndroidEntryPoint
+
+/** Milou r: the destinations of the navigation rail (landscape) / bar (portrait). */
+private data class Destination(val route: String, val label: String, val icon: Int)
+
+private val DESTINATIONS = listOf(
+    Destination(NavRoutes.Home.route, "Browse", R.drawable.ic_search),
+    Destination(NavRoutes.Downloads.route, "Downloads", R.drawable.ic_download),
+    Destination(NavRoutes.Sources.route, "Sources", R.drawable.ic_folder),
+    Destination(NavRoutes.Settings.route, "Settings", R.drawable.ic_settings),
+    Destination(NavRoutes.Contact.route, "About", R.drawable.ic_gamepad),
+)
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -48,11 +74,16 @@ class MainActivity : ComponentActivity() {
             MilouTheme {
                 val context = LocalContext.current
                 val sourcesViewModel: SourcesViewModel = hiltViewModel()
+                val appViewModel: AppViewModel = hiltViewModel()
                 val rescanErrorMessage by sourcesViewModel.rescanErrorMessage.collectAsState()
+                val activeDownloads by appViewModel.activeDownloads.collectAsState()
 
                 LaunchedEffect(Unit) {
                     sourcesViewModel.loadDefaultSources(context)
+                    appViewModel.onStart()
                 }
+                // Coming back from the "All files access" screen: look at the library again.
+                LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { appViewModel.rescan() }
 
                 if (rescanErrorMessage != null) {
                     AlertDialog(
@@ -70,41 +101,80 @@ class MainActivity : ComponentActivity() {
                 val navController = rememberNavController()
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
                 val currentRoute = navBackStackEntry?.destination?.route ?: NavRoutes.Home.route
-                var fabExpanded by remember { mutableStateOf(false) }
-                Scaffold(
-                    topBar = { MilouTopBar() },
-                    floatingActionButton = {
-                        MilouFAB(
-                            currentRoute = currentRoute,
-                            navController = navController,
-                            isExpanded = fabExpanded,
-                            onToggle = { fabExpanded = !fabExpanded }
-                        )
-                    }
-                ) { innerPadding ->
-                    Box(modifier = Modifier.padding(innerPadding)) {
-                        NavHost(navController = navController,
-                            startDestination = NavRoutes.Home.route,
-                            modifier = Modifier.fillMaxSize()) {
-                            composable(NavRoutes.Home.route)     { HomeScreen(navController) }
-                            composable(NavRoutes.Downloads.route){ DownloadScreen(navController) }
-                            composable(NavRoutes.Sources.route)  { SourcesScreen() }
-                            composable(NavRoutes.Settings.route) { SettingsScreen(navController) }
-                            composable(NavRoutes.Contact.route)  { ContactScreen(navController) }
+
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val wide = maxWidth >= 600.dp
+                    Scaffold(
+                        topBar = { MilouTopBar() },
+                        bottomBar = {
+                            if (!wide) {
+                                NavigationBar {
+                                    DESTINATIONS.forEach { d ->
+                                        NavigationBarItem(
+                                            selected = isSelected(currentRoute, d.route),
+                                            onClick = { go(navController, d.route) },
+                                            icon = { NavIcon(d, activeDownloads) },
+                                            label = { Text(d.label) },
+                                        )
+                                    }
+                                }
+                            }
                         }
-                        if (fabExpanded) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clickable(
-                                        indication = null,
-                                        interactionSource = remember { MutableInteractionSource() }
-                                    ) { fabExpanded = false }
-                            )
+                    ) { innerPadding ->
+                        Row(Modifier.padding(innerPadding).fillMaxSize()) {
+                            if (wide) {
+                                NavigationRail(modifier = Modifier.fillMaxHeight()) {
+                                    DESTINATIONS.forEach { d ->
+                                        NavigationRailItem(
+                                            selected = isSelected(currentRoute, d.route),
+                                            onClick = { go(navController, d.route) },
+                                            icon = { NavIcon(d, activeDownloads) },
+                                            label = { Text(d.label) },
+                                        )
+                                    }
+                                }
+                            }
+                            NavHost(
+                                navController = navController,
+                                startDestination = NavRoutes.Home.route,
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                composable(NavRoutes.Home.route) { BrowseScreen(navController) }
+                                composable(
+                                    NavRoutes.Details.route,
+                                    arguments = listOf(navArgument("id") { type = NavType.LongType })
+                                ) { DetailsScreen(navController) }
+                                composable(NavRoutes.Downloads.route) { DownloadScreen(navController) }
+                                composable(NavRoutes.Sources.route) { SourcesScreen() }
+                                composable(NavRoutes.Settings.route) { SettingsScreen(navController) }
+                                composable(NavRoutes.Contact.route) { ContactScreen(navController) }
+                            }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+private fun isSelected(current: String, route: String) =
+    current == route || (route == NavRoutes.Home.route && current == NavRoutes.Details.route)
+
+private fun go(navController: NavController, route: String) {
+    navController.navigate(route) {
+        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
+}
+
+@Composable
+private fun NavIcon(d: Destination, activeDownloads: Int) {
+    if (d.route == NavRoutes.Downloads.route && activeDownloads > 0) {
+        BadgedBox(badge = { Badge { Text("$activeDownloads") } }) {
+            Icon(painterResource(d.icon), contentDescription = d.label, modifier = Modifier.size(24.dp))
+        }
+    } else {
+        Icon(painterResource(d.icon), contentDescription = d.label, modifier = Modifier.size(24.dp))
     }
 }

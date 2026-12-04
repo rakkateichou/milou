@@ -60,10 +60,10 @@ fun DownloadItem(
             Column(
                 modifier = Modifier.weight(1f)
             ) {
-                // Remove file extension from the clean name
-                val cleanNameWithoutExtension = item.name.substringBeforeLast(".", item.name)
+                // Milou r: names are stored without their extension, so show them as they are
+                // (cutting at the last dot broke names like "Dr. Mario").
                 Text(
-                    text = cleanNameWithoutExtension,
+                    text = item.name,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -74,6 +74,15 @@ fun DownloadItem(
                         text = decodedFileName,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
+                item.message?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (item.status == DownloadStatus.FAILED) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(top = 2.dp)
                     )
                 }
@@ -109,6 +118,7 @@ fun DownloadItem(
             Spacer(modifier = Modifier.width(8.dp))
 
             LinearProgressIndicator(
+                progress = { item.progress },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 4.dp),
@@ -121,7 +131,7 @@ fun DownloadItem(
                 text = if (item.status == DownloadStatus.UNZIPPING)
                     stringResource(R.string.extracting_files)
                 else
-                    "Copying to storage...",
+                    "Installing…",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
