@@ -10,6 +10,7 @@ import android.view.KeyEvent
  */
 class GamepadShortcuts {
     private var handler: ((Int) -> Boolean)? = null
+    private var onTaken: () -> Unit = {}
     private val consumedDowns = HashSet<Int>()
 
     /** Called by the activity for every key event; true when a screen took it. */
@@ -22,7 +23,10 @@ class GamepadShortcuts {
             KeyEvent.ACTION_DOWN -> {
                 if (repeatCount > 0) return code in consumedDowns
                 val taken = handler?.invoke(code) == true
-                if (taken) consumedDowns += code
+                if (taken) {
+                    consumedDowns += code
+                    onTaken()
+                }
                 taken
             }
             KeyEvent.ACTION_UP -> consumedDowns.remove(code)
@@ -30,10 +34,21 @@ class GamepadShortcuts {
         }
     }
 
-    fun register(h: (Int) -> Boolean) { handler = h }
+    fun register(h: (Int) -> Boolean) = register(h) {}
+
+    /** [h] gets the shortcut presses; [onTaken] runs after each one it takes (not for auto-repeat). */
+    fun register(h: (Int) -> Boolean, onTaken: () -> Unit) {
+        handler = h
+        this.onTaken = onTaken
+    }
 
     /** Only drops [h] if it's still the current handler (a screen leaving after the next one arrived). */
-    fun unregister(h: (Int) -> Boolean) { if (handler === h) handler = null }
+    fun unregister(h: (Int) -> Boolean) {
+        if (handler === h) {
+            handler = null
+            onTaken = {}
+        }
+    }
 
     companion object {
         private val KEYS = setOf(

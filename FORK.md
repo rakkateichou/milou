@@ -30,7 +30,8 @@ Local release build: put the keystore and a `keystore.properties` (`storeFile`, 
 
 - **Browse** is the start screen: the whole catalog as a grid or list with box art, full-text search, filters
   (console, region, language, library state, source, size, what to hide) and sorts, remembered across launches.
-  Controller: D-pad moves focus, A opens, B goes back, X filters, Y search, L1/R1 console, Select sort.
+  Controller: D-pad moves focus, A opens, B goes back, X filters, Y search, L1/R1 console, Select sort. The shortcut
+  buttons leave touch mode like the D-pad does, so they work as the first key after launch or after a touch.
 - **Details** page per game: facts, whether it's in the library, where it will install, other versions, all discs.
 - **ROM library installs** (Settings > ROM library, on by default, needs "All files access"): downloads go to
   `ROMs/<platform>/` with ES-DE folder names (`core/platform/PlatformCatalog.kt`). Cartridge systems keep single-ROM
