@@ -81,8 +81,10 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
 import com.santiifm.milou.R
 import com.santiifm.milou.core.browse.SortField
+import com.santiifm.milou.core.naming.RomName
 import com.santiifm.milou.data.local.dao.BrowseRow
 import com.santiifm.milou.data.local.entity.DownloadableFileEntity
+import com.santiifm.milou.data.local.entity.leafName
 import com.santiifm.milou.data.local.entity.splitBars
 import com.santiifm.milou.data.model.DownloadItemModel
 import com.santiifm.milou.data.model.DownloadStatus
@@ -531,7 +533,9 @@ private fun DownloadBar(download: DownloadItemModel?, modifier: Modifier) {
 internal fun subtitle(file: DownloadableFileEntity): String {
     val regions = splitBars(file.regions).joinToString(", ").ifEmpty { "—" }
     val disc = if (file.disc > 0) " · Disc ${file.disc}" else ""
-    return "$regions$disc · ${FileSizeFormat.format(file.fileSize)}"
+    // "Rev 1" / "v1.1" tell otherwise identical entries apart.
+    val revision = RomName.parse(file.leafName).revision?.let { " · $it" } ?: ""
+    return "$regions$disc$revision · ${FileSizeFormat.format(file.fileSize)}"
 }
 
 internal fun flagLabels(file: DownloadableFileEntity): List<String> = buildList {
