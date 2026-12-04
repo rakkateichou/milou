@@ -41,6 +41,8 @@ data class ConsoleChip(val id: String, val label: String, val count: Int)
 data class BrowseUiState(
     val spec: FilterSpec = FilterSpec(),
     val rows: List<BrowseRow> = emptyList(),
+    /** The filters [rows] were loaded for (null before the first load); a new one means a new result list. */
+    val rowsSpec: FilterSpec? = null,
     val total: Int = 0,
     val loading: Boolean = true,
     val endReached: Boolean = false,
@@ -121,7 +123,7 @@ class BrowseViewModel @Inject constructor(
                 ConsoleChip(c.id, platform?.shortName ?: c.name, counts[c.id] ?: 0)
             }.sortedWith(compareBy({ order(it.id) }, { it.label }))
             _state.value = _state.value.copy(
-                spec = s, rows = rows, total = total, loading = false, endReached = rows.size < PAGE, consoles = chips,
+                spec = s, rows = rows, rowsSpec = s, total = total, loading = false, endReached = rows.size < PAGE, consoles = chips,
                 libraryAccess = locator.hasAllFilesAccess(), libraryMode = settings.libraryMode.first(),
                 catalogEmpty = total == 0 && repository.total() == 0,
             )
@@ -163,11 +165,11 @@ class BrowseViewModel @Inject constructor(
     fun setSize(min: Long?, max: Long?) = update { it.copy(minSize = min, maxSize = max) }
     fun setSort(field: SortField) = update {
         if (it.sort == field) it.copy(ascending = !it.ascending)
-        else it.copy(sort = field, ascending = field == SortField.NAME || field == SortField.REGION)
+        else it.copy(sort = field, ascending = SortField.defaultAscending(field))
     }
     fun cycleSort() = update {
-        val next = SortField.entries[(it.sort.ordinal + 1) % SortField.entries.size]
-        it.copy(sort = next, ascending = next == SortField.NAME || next == SortField.REGION)
+        val next = SortField.next(it.sort)
+        it.copy(sort = next, ascending = SortField.defaultAscending(next))
     }
     fun resetFilters() = update { FilterSpec(query = it.query, sort = it.sort, ascending = it.ascending) }
 

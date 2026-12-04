@@ -118,6 +118,9 @@ class RomNameTest {
         assertTrue(info.isBios)
         assertEquals("Game Boy Advance", info.title)
         assertTrue(RomName.parse("PlayStation (USA) (BIOS).zip").isBios)
+        // Two BIOS entries that differ only by revision: the list shows the revision.
+        assertEquals("Rev 1", RomName.parse("[BIOS] Nintendo Game Boy Advance - Game Boy Color Mode Boot ROM (World) (Rev 1).zip").revision)
+        assertNull(RomName.parse("[BIOS] Nintendo Game Boy Advance - Game Boy Color Mode Boot ROM (World).zip").revision)
     }
 
     @Test

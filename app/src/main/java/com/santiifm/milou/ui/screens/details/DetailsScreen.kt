@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -85,6 +86,41 @@ fun DetailsScreen(
         if (inputMode == InputMode.Keyboard) try { primaryFocus.requestFocus() } catch (_: Exception) {}
     }
     val label = state.platform?.shortName ?: state.consoleName
+    var confirmRemove by remember { mutableStateOf(false) }
+    val install = state.install
+    // After a removal the Remove button is gone: with a D-pad, focus goes back to the main button.
+    var wasInstalled by remember { mutableStateOf(install != null) }
+    LaunchedEffect(install != null) {
+        if (wasInstalled && install == null && inputMode == InputMode.Keyboard) {
+            try { primaryFocus.requestFocus() } catch (_: Exception) {}
+        }
+        wasInstalled = install != null
+    }
+    if (confirmRemove && install != null) {
+        val shownRoot = state.libraryRoot.substringBeforeLast('/') + "/"
+        val paths = install.paths.lines().filter { it.isNotBlank() }.map { it.removePrefix(shownRoot) }
+        AlertDialog(
+            onDismissRequest = { confirmRemove = false },
+            title = { Text("Remove from library?") },
+            text = {
+                Column {
+                    Text("Deletes what Milou r installed for this game:")
+                    paths.take(6).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    if (paths.size > 6) Text("and ${paths.size - 6} more", style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Saves and other files next to it stay.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { confirmRemove = false; viewModel.uninstall() }) { Text("Remove") }
+            },
+            dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("Cancel") } },
+        )
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth > 560.dp
@@ -177,7 +213,7 @@ fun DetailsScreen(
                         }
                     }
                     if (state.install != null) {
-                        OutlinedButton(onClick = viewModel::uninstall) { Text("Remove from library") }
+                        OutlinedButton(onClick = { confirmRemove = true }) { Text("Remove from library") }
                     }
                     TextButton(onClick = { navController.navigate(NavRoutes.Downloads.route) }) { Text("Downloads") }
                 }

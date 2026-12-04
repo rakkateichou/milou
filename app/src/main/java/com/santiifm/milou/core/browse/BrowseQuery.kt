@@ -2,7 +2,23 @@ package com.santiifm.milou.core.browse
 
 import com.santiifm.milou.core.naming.RomFlags
 
-enum class SortField { NAME, SIZE, ADDED, REGION }
+enum class SortField {
+    NAME, SIZE,
+    /** Catalog row order. Not offered any more (the catalog has no dates, so it was reverse catalog order); kept so saved filters still load. */
+    ADDED,
+    REGION;
+
+    companion object {
+        /** The sorts the menu and the Select button offer, in Select's order. */
+        val offered = listOf(NAME, SIZE, REGION)
+
+        /** Select on the controller: the next offered sort after [current]. */
+        fun next(current: SortField): SortField = offered[(offered.indexOf(current) + 1) % offered.size]
+
+        /** Names A to Z and best region first; sizes start with the largest. */
+        fun defaultAscending(field: SortField) = field == NAME || field == REGION
+    }
+}
 
 enum class LibraryState { ANY, IN_LIBRARY, NOT_IN_LIBRARY }
 

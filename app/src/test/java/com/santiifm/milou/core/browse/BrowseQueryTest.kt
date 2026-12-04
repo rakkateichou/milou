@@ -99,4 +99,14 @@ class BrowseQueryTest {
         assertEquals(0, FilterSpec(query = "x", sort = SortField.SIZE).activeCount)
         assertEquals(3, FilterSpec(regions = setOf("USA"), hiddenFlags = 0, maxSize = 5).activeCount)
     }
+
+    @Test
+    fun `Select cycles name, size and region only`() {
+        assertEquals(SortField.SIZE, SortField.next(SortField.NAME))
+        assertEquals(SortField.REGION, SortField.next(SortField.SIZE))
+        assertEquals(SortField.NAME, SortField.next(SortField.REGION))
+        // A saved "catalog order" sort (no longer offered) moves on to name.
+        assertEquals(SortField.NAME, SortField.next(SortField.ADDED))
+        assertFalse(SortField.ADDED in SortField.offered)
+    }
 }

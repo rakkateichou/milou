@@ -126,7 +126,7 @@ class DetailsViewModel @Inject constructor(
     fun uninstall() {
         val file = _state.value.file ?: return
         viewModelScope.launch {
-            installer.uninstall(file)
+            if (installer.uninstall(file)) downloadService.markRemoved(file.fileName)
             load()
         }
     }

@@ -235,9 +235,10 @@ fun LibrarySettingsSection(viewModel: LibrarySettingsViewModel = hiltViewModel()
         Text(
             when {
                 treeDocId == null -> "Pick the library folder once so Milou r can tell Cocoon and other frontends " +
-                    "right away when a game arrives (they also notice on their next scan)."
+                    "right away when a game arrives (otherwise they notice on their next scan, which can take hours)."
                 rootDocId != null && treeDocId != rootDocId -> "The folder picked ($treeDocId) isn't the library folder ($rootDocId). Pick it again."
-                else -> "✓ Frontends are told about new games ($treeDocId)"
+                else -> "✓ Frontends are told about new games ($treeDocId). Cocoon then shows \"new game found\" " +
+                    "in its notifications: open it to import."
             },
             style = MaterialTheme.typography.bodySmall,
             color = if (treeDocId != null && rootDocId != null && treeDocId != rootDocId) MaterialTheme.colorScheme.error
