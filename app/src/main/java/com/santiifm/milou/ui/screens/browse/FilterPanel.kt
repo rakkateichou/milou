@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -34,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import com.santiifm.milou.core.browse.LibraryState
 import com.santiifm.milou.core.browse.SourceKind
 import com.santiifm.milou.core.naming.RomFlags
+import com.santiifm.milou.ui.input.focusRing
 
 private data class SizeRange(val label: String, val min: Long?, val max: Long?)
 
@@ -84,8 +86,8 @@ fun FilterPanel(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Filters", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                TextButton(onClick = viewModel::resetFilters) { Text("Reset") }
-                TextButton(onClick = onClose) { Text("Close") }
+                TextButton(onClick = viewModel::resetFilters, modifier = Modifier.focusRing(RoundedCornerShape(20.dp))) { Text("Reset") }
+                TextButton(onClick = onClose, modifier = Modifier.focusRing(RoundedCornerShape(20.dp))) { Text("Close") }
             }
 
             Section("Library")
@@ -96,7 +98,7 @@ fun FilterPanel(
                             selected = spec.library == value,
                             onClick = { viewModel.setLibrary(value) },
                             label = { Text(label) },
-                            modifier = if (i == 0) Modifier.focusRequester(firstFocus) else Modifier,
+                            modifier = (if (i == 0) Modifier.focusRequester(firstFocus) else Modifier).focusRing(),
                         )
                     }
             }
@@ -105,7 +107,7 @@ fun FilterPanel(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(SourceKind.GAME to "Games", SourceKind.RETROACHIEVEMENTS to "RetroAchievements", SourceKind.MISCELLANEOUS to "Packs & misc")
                     .forEach { (kind, label) ->
-                        FilterChip(selected = kind in spec.sources, onClick = { viewModel.toggleSource(kind) }, label = { Text(label) })
+                        FilterChip(selected = kind in spec.sources, onClick = { viewModel.toggleSource(kind) }, label = { Text(label) }, modifier = Modifier.focusRing())
                     }
             }
 
@@ -113,10 +115,10 @@ fun FilterPanel(
             val regions = if (allRegions) state.regions else state.regions.take(10).let { top -> top + spec.regions.filter { it !in top } }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 regions.forEach { r ->
-                    FilterChip(selected = r in spec.regions, onClick = { viewModel.toggleRegion(r) }, label = { Text(r) })
+                    FilterChip(selected = r in spec.regions, onClick = { viewModel.toggleRegion(r) }, label = { Text(r) }, modifier = Modifier.focusRing())
                 }
                 if (state.regions.size > 10) {
-                    TextButton(onClick = { allRegions = !allRegions }) { Text(if (allRegions) "Fewer" else "More…") }
+                    TextButton(onClick = { allRegions = !allRegions }, modifier = Modifier.focusRing(RoundedCornerShape(20.dp))) { Text(if (allRegions) "Fewer" else "More…") }
                 }
             }
 
@@ -124,10 +126,10 @@ fun FilterPanel(
             val languages = if (allLanguages) state.languages else state.languages.take(8).let { top -> top + spec.languages.filter { it !in top } }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 languages.forEach { l ->
-                    FilterChip(selected = l in spec.languages, onClick = { viewModel.toggleLanguage(l) }, label = { Text(l) })
+                    FilterChip(selected = l in spec.languages, onClick = { viewModel.toggleLanguage(l) }, label = { Text(l) }, modifier = Modifier.focusRing())
                 }
                 if (state.languages.size > 8) {
-                    TextButton(onClick = { allLanguages = !allLanguages }) { Text(if (allLanguages) "Fewer" else "More…") }
+                    TextButton(onClick = { allLanguages = !allLanguages }, modifier = Modifier.focusRing(RoundedCornerShape(20.dp))) { Text(if (allLanguages) "Fewer" else "More…") }
                 }
             }
 
@@ -142,6 +144,7 @@ fun FilterPanel(
                             else viewModel.toggleHidden(flag and spec.hiddenFlags.inv())
                         },
                         label = { Text(label) },
+                        modifier = Modifier.focusRing(),
                     )
                 }
             }
@@ -153,6 +156,7 @@ fun FilterPanel(
                         selected = spec.minSize == s.min && spec.maxSize == s.max,
                         onClick = { viewModel.setSize(s.min, s.max) },
                         label = { Text(s.label) },
+                        modifier = Modifier.focusRing(),
                     )
                 }
             }

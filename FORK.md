@@ -44,11 +44,21 @@ Local release build: put the keystore and a `keystore.properties` (`storeFile`, 
 
 ### Frontends (Cocoon)
 
-Cocoon only scans the ROM folders registered in it (Settings > ROM folders), one per platform. A game Milou r
-installs for a platform Cocoon doesn't have a folder for won't show until that folder (`ROMs/<platform>`) is added
-there. After an install, Milou r notifies the media scanner and, if the ROMs folder was picked once in its settings
-("Frontend refresh"), the folder's document URIs that SAF-based frontends watch. Cocoon also rescans when it comes
-back to the foreground.
+Cocoon keeps one registered folder per platform (its `rom_folders` table) and never imports new games silently:
+it finds them and asks.
+
+- Cocoon watches the document URIs of the ROMs folder and of each registered platform folder
+  (`content://com.android.externalstorage.documents/tree/primary%3AROMs/document/primary%3AROMs%2F<platform>/children`,
+  a WorkManager content-URI job with a 5-30 s delay), and also looks every 6 hours and when it comes back to the
+  foreground (throttled).
+- Files written with plain file access don't touch those URIs, so after each install or removal Milou r sends the
+  change notifications itself. Android only allows that with a grant for the folder: pick the ROMs folder once in
+  Settings > Frontend refresh.
+- With the grant, about 15 s after an install Cocoon shows a notification "1 new game found. Open to choose what
+  Cocoon imports." Opening it shows Library changes (per platform); Y imports, then Cocoon offers to scrape artwork.
+  (Tested on the Thor with Cocoon EE, 2026-12-04.)
+- A platform Cocoon has no folder for (`ROMs/<platform>` not registered) gets nothing imported until the folder is
+  added in Cocoon.
 
 ### Database
 

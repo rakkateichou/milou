@@ -23,7 +23,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -52,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -84,6 +87,7 @@ import com.santiifm.milou.data.local.entity.splitBars
 import com.santiifm.milou.data.model.DownloadItemModel
 import com.santiifm.milou.data.model.DownloadStatus
 import com.santiifm.milou.ui.input.GamepadShortcutHandler
+import com.santiifm.milou.ui.input.focusRing
 import com.santiifm.milou.ui.navigation.NavRoutes
 import com.santiifm.milou.util.FileSizeFormat
 import java.text.NumberFormat
@@ -111,6 +115,28 @@ fun BrowseScreen(
         navController.navigate(NavRoutes.Details.of(file.id))
     }
 
+    val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
+    // L1/R1/Select replace the results under the focused game: focus moves to the new first game once it loads.
+    var focusFirstPending by remember { mutableStateOf(false) }
+    var firstFocusGen by remember { mutableIntStateOf(0) }
+    val resultsChangedByButton: () -> Unit = { if (!showFilters) focusFirstPending = true }
+
+    // A new console, sort, filter or search shows its results from the top (a library rescan keeps the place).
+    val rowsSpec = state.rowsSpec
+    val shownRowsSpec = remember { mutableStateOf(rowsSpec) }
+    LaunchedEffect(rowsSpec) {
+        val previous = shownRowsSpec.value
+        shownRowsSpec.value = rowsSpec
+        if (rowsSpec == null || previous == null || previous == rowsSpec) return@LaunchedEffect
+        if (state.grid) gridState.scrollToItem(0) else listState.scrollToItem(0)
+        if (focusFirstPending) {
+            focusFirstPending = false
+            focusOnReturn = -1L
+            firstFocusGen++
+        }
+    }
+
     // Shortcut buttons work wherever focus is (the activity routes them here while this screen shows).
     GamepadShortcutHandler { code ->
         when (code) {
@@ -120,9 +146,9 @@ fun BrowseScreen(
                 keyboard?.show()
                 true
             }
-            AndroidKeyEvent.KEYCODE_BUTTON_L1 -> { viewModel.stepConsole(-1); true }
-            AndroidKeyEvent.KEYCODE_BUTTON_R1 -> { viewModel.stepConsole(1); true }
-            AndroidKeyEvent.KEYCODE_BUTTON_SELECT -> { viewModel.cycleSort(); true }
+            AndroidKeyEvent.KEYCODE_BUTTON_L1 -> { resultsChangedByButton(); viewModel.stepConsole(-1); true }
+            AndroidKeyEvent.KEYCODE_BUTTON_R1 -> { resultsChangedByButton(); viewModel.stepConsole(1); true }
+            AndroidKeyEvent.KEYCODE_BUTTON_SELECT -> { resultsChangedByButton(); viewModel.cycleSort(); true }
             else -> false
         }
     }
@@ -234,9 +260,9 @@ fun BrowseScreen(
                     Button(onClick = { navController.navigate(NavRoutes.Sources.route) }) { Text("Sources") }
                 }
             } else if (state.grid) {
-                ResultsGrid(state, downloads, labels, viewModel, openDetails)
+                ResultsGrid(state, gridState, firstFocusGen, downloads, labels, viewModel, openDetails)
             } else {
-                ResultsList(state, downloads, labels, viewModel, openDetails)
+                ResultsList(state, listState, firstFocusGen, downloads, labels, viewModel, openDetails)
             }
         }
     }
@@ -246,13 +272,13 @@ fun BrowseScreen(
 private fun SortButton(sort: SortField, ascending: Boolean, onSort: (SortField) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        TextButton(onClick = { open = true }) {
+        TextButton(onClick = { open = true }, modifier = Modifier.focusRing(RoundedCornerShape(20.dp))) {
             Icon(painterResource(R.drawable.ic_sort), contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(4.dp))
             Text("${sortLabel(sort)} ${if (ascending) "↑" else "↓"}")
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            SortField.entries.forEach { field ->
+            SortField.offered.forEach { field ->
                 DropdownMenuItem(
                     text = { Text(sortLabel(field) + if (field == sort) (if (ascending) "  ↑" else "  ↓") else "") },
                     onClick = { onSort(field); open = false },
@@ -265,7 +291,7 @@ private fun SortButton(sort: SortField, ascending: Boolean, onSort: (SortField) 
 private fun sortLabel(field: SortField) = when (field) {
     SortField.NAME -> "Name"
     SortField.SIZE -> "Size"
-    SortField.ADDED -> "Added"
+    SortField.ADDED -> "Catalog order"
     SortField.REGION -> "Region"
 }
 
@@ -278,6 +304,7 @@ private fun ConsoleChips(state: BrowseUiState, viewModel: BrowseViewModel) {
                 selected = selected.isEmpty(),
                 onClick = { viewModel.onlyConsole(null) },
                 label = { Text("All") },
+                modifier = Modifier.focusRing(),
             )
         }
         items(state.consoles.filter { it.count > 0 || it.id in selected }, key = { it.id }) { chip ->
@@ -285,6 +312,7 @@ private fun ConsoleChips(state: BrowseUiState, viewModel: BrowseViewModel) {
                 selected = chip.id in selected,
                 onClick = { viewModel.toggleConsole(chip.id) },
                 label = { Text("${chip.label}  ${chip.count}") },
+                modifier = Modifier.focusRing(),
             )
         }
     }
@@ -293,12 +321,13 @@ private fun ConsoleChips(state: BrowseUiState, viewModel: BrowseViewModel) {
 @Composable
 private fun ResultsGrid(
     state: BrowseUiState,
+    gridState: LazyGridState,
+    focusGen: Int,
     downloads: Map<String, DownloadItemModel>,
     labels: Map<String, String>,
     viewModel: BrowseViewModel,
     open: (DownloadableFileEntity) -> Unit,
 ) {
-    val gridState = rememberLazyGridState()
     LaunchedEffect(gridState, state.rows.size) {
         snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
             .collect { last -> if (last >= state.rows.size - 24) viewModel.loadMore() }
@@ -312,7 +341,7 @@ private fun ResultsGrid(
         modifier = Modifier.fillMaxSize(),
     ) {
         items(state.rows, key = { it.file.id }) { row ->
-            GameCard(row, downloads[row.file.fileName], labels[row.file.consoleId] ?: "", open, isFirst = row === state.rows.firstOrNull())
+            GameCard(row, downloads[row.file.fileName], labels[row.file.consoleId] ?: "", open, isFirst = row === state.rows.firstOrNull(), focusGen)
         }
     }
 }
@@ -320,12 +349,13 @@ private fun ResultsGrid(
 @Composable
 private fun ResultsList(
     state: BrowseUiState,
+    listState: LazyListState,
+    focusGen: Int,
     downloads: Map<String, DownloadItemModel>,
     labels: Map<String, String>,
     viewModel: BrowseViewModel,
     open: (DownloadableFileEntity) -> Unit,
 ) {
-    val listState = rememberLazyListState()
     LaunchedEffect(listState, state.rows.size) {
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
             .collect { last -> if (last >= state.rows.size - 24) viewModel.loadMore() }
@@ -337,7 +367,7 @@ private fun ResultsList(
         modifier = Modifier.fillMaxSize(),
     ) {
         items(state.rows, key = { it.file.id }) { row ->
-            GameRow(row, downloads[row.file.fileName], labels[row.file.consoleId] ?: "", open, isFirst = row === state.rows.firstOrNull())
+            GameRow(row, downloads[row.file.fileName], labels[row.file.consoleId] ?: "", open, isFirst = row === state.rows.firstOrNull(), focusGen)
         }
     }
 }
@@ -345,12 +375,13 @@ private fun ResultsList(
 /**
  * Focus handling shared by cards and rows: focus starts on the first game and comes back to the game last opened.
  * Only with a D-pad/keyboard: in touch mode cards can't take focus, so the target waits until a key is pressed.
+ * [focusGen] changes when the results were replaced by a button press and the first game should take focus again.
  */
 @Composable
-private fun rememberCardFocus(id: Long, isFirst: Boolean): FocusRequester {
+private fun rememberCardFocus(id: Long, isFirst: Boolean, focusGen: Int): FocusRequester {
     val requester = remember { FocusRequester() }
     val inputMode = LocalInputModeManager.current.inputMode
-    LaunchedEffect(id, inputMode) {
+    LaunchedEffect(id, inputMode, focusGen) {
         val target = focusOnReturn
         if (inputMode == InputMode.Keyboard && (id == target || (target == -1L && isFirst))) {
             focusOnReturn = 0L
@@ -367,10 +398,11 @@ private fun GameCard(
     label: String,
     open: (DownloadableFileEntity) -> Unit,
     isFirst: Boolean,
+    focusGen: Int,
 ) {
     val file = row.file
     var focused by remember { mutableStateOf(false) }
-    val requester = rememberCardFocus(file.id, isFirst)
+    val requester = rememberCardFocus(file.id, isFirst, focusGen)
     Surface(
         onClick = { open(file) },
         shape = RoundedCornerShape(10.dp),
@@ -425,10 +457,11 @@ private fun GameRow(
     label: String,
     open: (DownloadableFileEntity) -> Unit,
     isFirst: Boolean,
+    focusGen: Int,
 ) {
     val file = row.file
     var focused by remember { mutableStateOf(false) }
-    val requester = rememberCardFocus(file.id, isFirst)
+    val requester = rememberCardFocus(file.id, isFirst, focusGen)
     Surface(
         onClick = { open(file) },
         shape = RoundedCornerShape(8.dp),
