@@ -40,8 +40,6 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import androidx.navigation.NavController
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -53,6 +51,7 @@ import com.santiifm.milou.ui.input.GamepadShortcuts
 import com.santiifm.milou.ui.input.LocalGamepadShortcuts
 import com.santiifm.milou.ui.input.focusRing
 import com.santiifm.milou.ui.navigation.NavRoutes
+import com.santiifm.milou.ui.navigation.goToTab
 import com.santiifm.milou.ui.screens.AppViewModel
 import com.santiifm.milou.ui.screens.browse.BrowseScreen
 import com.santiifm.milou.ui.screens.contact.ContactScreen
@@ -131,7 +130,7 @@ class MainActivity : ComponentActivity() {
                                     DESTINATIONS.forEach { d ->
                                         NavigationBarItem(
                                             selected = isSelected(currentRoute, d.route),
-                                            onClick = { go(navController, d.route) },
+                                            onClick = { navController.goToTab(d.route) },
                                             icon = { NavIcon(d, activeDownloads) },
                                             label = { Text(d.label) },
                                         )
@@ -161,7 +160,7 @@ class MainActivity : ComponentActivity() {
                                     DESTINATIONS.forEach { d ->
                                         NavigationRailItem(
                                             selected = isSelected(currentRoute, d.route),
-                                            onClick = { go(navController, d.route) },
+                                            onClick = { navController.goToTab(d.route) },
                                             icon = { NavIcon(d, activeDownloads) },
                                             label = { Text(d.label) },
                                             modifier = Modifier.focusRequester(railFocus.getValue(d.route))
@@ -196,14 +195,6 @@ class MainActivity : ComponentActivity() {
 
 private fun isSelected(current: String, route: String) =
     current == route || (route == NavRoutes.Home.route && current == NavRoutes.Details.route)
-
-private fun go(navController: NavController, route: String) {
-    navController.navigate(route) {
-        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-        launchSingleTop = true
-        restoreState = true
-    }
-}
 
 @Composable
 private fun NavIcon(d: Destination, activeDownloads: Int) {
