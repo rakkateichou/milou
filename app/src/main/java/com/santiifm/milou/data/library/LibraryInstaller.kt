@@ -166,8 +166,8 @@ class LibraryInstaller @Inject constructor(
         for (f in paths) {
             if (f.extension.equals("m3u", ignoreCase = true) && info.disc > 0) continue
             f.delete()
-            // Remove the game folder once it is empty.
-            f.parentFile?.takeIf { it != root && it.name != platform?.id && it.listFiles()?.isEmpty() == true }?.delete()
+            // Remove the game folder (<root>/<platform>/<game>/) once it is empty; never a platform folder or bios/.
+            f.parentFile?.takeIf { it.parentFile?.parentFile == root && it.listFiles()?.isEmpty() == true }?.delete()
         }
         if (platform != null && platform.discBased && info.disc > 0) {
             val layout = runCatching { DiscLayout.valueOf(settings.discLayout.first()) }.getOrDefault(DiscLayout.SUBFOLDER)

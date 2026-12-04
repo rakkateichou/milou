@@ -49,6 +49,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewModelScope
+import com.santiifm.milou.core.install.LibraryPaths
 import com.santiifm.milou.core.platform.PlatformCatalog
 import com.santiifm.milou.data.library.FrontendNotifier
 import com.santiifm.milou.data.library.LibraryLocator
@@ -140,7 +141,7 @@ class LibrarySettingsViewModel @Inject constructor(
 
     /** Maps a console to another library folder; blank goes back to the built-in one. */
     fun setFolder(consoleId: String, folder: String) {
-        val clean = sanitizeFolder(folder)
+        val clean = LibraryPaths.sanitizeFolder(folder)
         viewModelScope.launch {
             settings.setPlatformOverride(consoleId, clean)
             locator.forget()
@@ -149,25 +150,6 @@ class LibrarySettingsViewModel @Inject constructor(
     }
 
     fun rescan() = viewModelScope.launch { scanner.scanAll() }
-
-    companion object {
-        /** A single folder name: no separators, no "." or ".." (overrides are names under the library root). */
-        fun sanitizeFolder(folder: String): String {
-            val f = folder.trim().filter { it.isLetterOrDigit() || it in "-_ ." }.trim()
-            return if (f.isEmpty() || f.all { it == '.' }) "" else f
-        }
-
-        /** The storage document id of a path in primary shared storage ("primary:ROMs"), or null. */
-        fun primaryDocId(path: String): String? {
-            val storage = "/storage/emulated/0"
-            val p = path.trimEnd('/')
-            return when {
-                p.startsWith("$storage/") -> "primary:" + p.removePrefix("$storage/")
-                p.startsWith("/sdcard/") -> "primary:" + p.removePrefix("/sdcard/")
-                else -> null
-            }
-        }
-    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -177,7 +159,7 @@ fun LibrarySettingsSection(viewModel: LibrarySettingsViewModel = hiltViewModel()
     val context = LocalContext.current
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refreshAccess() }
 
-    val rootDocId = LibrarySettingsViewModel.primaryDocId(state.root)
+    val rootDocId = LibraryPaths.primaryDocId(state.root)
     val treePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
             try {
