@@ -35,12 +35,13 @@ Local release build: put the keystore and a `keystore.properties` (`storeFile`, 
 - **ROM library installs** (Settings > ROM library, on by default, needs "All files access"): downloads go to
   `ROMs/<platform>/` with ES-DE folder names (`core/platform/PlatformCatalog.kt`). Cartridge systems keep single-ROM
   zips (setting), disc systems are extracted, multi-disc games get a game folder plus `<platform>/<Game>.m3u`, BIOS
-  files go to `ROMs/bios/`. Consoles without a library folder (rom packs) go to `Download/Milou/<console>/`. A console
+  files (and SNES enhancement chip firmware, "(Enhancement Chip)") go to `ROMs/bios/`. Consoles without a library folder (rom packs) go to `Download/Milou/<console>/`. A console
   can be mapped to another folder in the settings.
 - The library is scanned at start and after installs, so games you already have show as "In library".
 - The download queue is kept in the database: queued and interrupted downloads resume after a restart.
 - Box art comes from [libretro-thumbnails](https://github.com/libretro-thumbnails) (no account or key), matched
-  against each system's repo index, cached on the device.
+  against each system's repo index, cached on the device. BIOS and firmware entries keep the plain console tile
+  (libretro gives every SNES enhancement chip the same placeholder box).
 
 ### Frontends (Cocoon)
 

@@ -29,7 +29,7 @@ object DatabaseModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): MilouDatabase =
         Room.databaseBuilder(context, MilouDatabase::class.java, "milou_db")
-            .addMigrations(MilouDatabase.MIGRATION_1_2, MilouDatabase.MIGRATION_2_3)
+            .addMigrations(MilouDatabase.MIGRATION_1_2, MilouDatabase.MIGRATION_2_3, MilouDatabase.MIGRATION_3_4)
             .build()
 
     @Provides

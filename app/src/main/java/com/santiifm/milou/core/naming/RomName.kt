@@ -121,7 +121,8 @@ object RomName {
                     languages = parts
                 DISC.matches(tag) -> disc = discNumber(DISC.find(tag)!!.groupValues[1])
                 REVISION.matches(tag) -> if (revision == null) revision = tag
-                lower == "bios" -> flags = flags or RomFlags.BIOS
+                // SNES coprocessor firmware ("DSP1 (World) (Enhancement Chip)"): emulators load it like a BIOS.
+                lower == "bios" || lower == "enhancement chip" -> flags = flags or RomFlags.BIOS
                 lower == "b" || lower.startsWith("b ") || lower == "bad dump" -> flags = flags or RomFlags.BAD_DUMP
                 lower.startsWith("beta") || lower.endsWith(" beta") -> flags = flags or RomFlags.BETA
                 lower.startsWith("proto") || lower.endsWith("prototype") || lower.endsWith(" proto") ->

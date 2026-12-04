@@ -129,6 +129,9 @@ class InstallPlannerTest {
         assertEquals(InstallPlan.Copy("bios/SCPH1001.BIN"), InstallPlanner.plan(PlatformCatalog.PSX, "SCPH1001.BIN"))
         val gba = InstallPlanner.plan(PlatformCatalog.GBA, "[BIOS] Game Boy Advance (World).zip", entries("gba_bios.bin"))
         assertEquals(InstallPlan.Extract(mapOf("gba_bios.bin" to "bios/gba_bios.bin"), "bios"), gba)
+        // SNES coprocessor firmware is loaded like a BIOS; in ROMs/snes a frontend would list it as a game.
+        val dsp = InstallPlanner.plan(PlatformCatalog.SNES, "DSP1 (World) (Enhancement Chip).zip", entries("DSP1 (World) (Enhancement Chip).bin"))
+        assertEquals(InstallPlan.Extract(mapOf("DSP1 (World) (Enhancement Chip).bin" to "bios/DSP1 (World) (Enhancement Chip).bin"), "bios"), dsp)
     }
 
     @Test

@@ -4,6 +4,7 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.santiifm.milou.core.naming.RomFlags
 import com.santiifm.milou.core.naming.RomName
 import com.santiifm.milou.data.local.dao.BrowseDao
 import com.santiifm.milou.data.local.dao.ConsoleDao
@@ -26,7 +27,7 @@ import com.santiifm.milou.data.local.queries.DownloadableFileFts
         ManufacturerEntity::class, ConsoleEntity::class, DownloadableFileEntity::class, FileTagEntity::class,
         DownloadableFileFts::class, LibraryEntryEntity::class, InstallEntity::class, QueueEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class MilouDatabase : RoomDatabase() {
@@ -106,6 +107,17 @@ abstract class MilouDatabase : RoomDatabase() {
                 update.close()
                 // Room drops the FTS sync triggers while migrating, so rebuild the search index from the new names.
                 db.execSQL("INSERT INTO downloadable_files_fts(downloadable_files_fts) VALUES('rebuild')")
+            }
+        }
+
+        /** Milou r: SNES enhancement chip firmware ("(Enhancement Chip)") is parsed as BIOS since version 4. */
+        val SCHEMA_4_SQL = listOf(
+            "UPDATE downloadable_files SET flags = flags | ${RomFlags.BIOS} WHERE name LIKE '%(Enhancement Chip)%'",
+        )
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                SCHEMA_4_SQL.forEach { db.execSQL(it) }
             }
         }
     }
