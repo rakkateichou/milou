@@ -57,8 +57,11 @@ it finds them and asks.
 - With the grant, about 15 s after an install Cocoon shows a notification "1 new game found. Open to choose what
   Cocoon imports." Opening it shows Library changes (per platform); Y imports, then Cocoon offers to scrape artwork.
   (Tested on the Thor with Cocoon EE, 2026-12-04.)
-- A platform Cocoon has no folder for (`ROMs/<platform>` not registered) gets nothing imported until the folder is
-  added in Cocoon.
+- The first game for a platform Cocoon has no folder for (say `ROMs/nes`) shows up the same way as "1 platform
+  found": Library changes lists the platform as "New platform", and Y adds the folder and its games. Platforms can
+  also be added by hand in Cocoon under Settings > Library & data > Platforms; Rescan games is next to it.
+- Removing a game in Milou r ("Remove from library") deletes only the files it installed (saves next to them stay)
+  and tells Cocoon the same way.
 
 ### Database
 

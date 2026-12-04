@@ -228,6 +228,13 @@ class DownloadService @Inject constructor(
         downloadProgressTracker.removeDownload(fileName)
     }
 
+    /** Milou r: the game was removed from the library, so its finished download no longer says "Installed". */
+    fun markRemoved(fileName: String) {
+        if (downloadProgressTracker.getDownloads().any { it.fileName == fileName && it.status == DownloadStatus.COMPLETED }) {
+            downloadProgressTracker.setMessage(fileName, "Removed from the library")
+        }
+    }
+
     fun cancelAllDownloads() {
         downloadJobs.values.forEach { it.cancel() }
         downloadJobs.clear()
