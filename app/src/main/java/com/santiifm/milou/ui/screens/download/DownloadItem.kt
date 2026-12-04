@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -27,6 +28,7 @@ import com.santiifm.milou.R
 import com.santiifm.milou.data.model.DownloadItemModel
 import com.santiifm.milou.data.model.DownloadStatus
 import com.santiifm.milou.data.model.getStatusAssets
+import com.santiifm.milou.ui.input.focusRing
 import com.santiifm.milou.util.FileParsingUtils
 import com.santiifm.milou.util.iconColorFor
 import kotlinx.coroutines.launch
@@ -195,7 +197,7 @@ private fun ActionButton(
     
     IconButton(
         onClick = { scope.launch { onClick() } },
-        modifier = Modifier.size(40.dp)
+        modifier = Modifier.size(40.dp).focusRing(CircleShape)
     ) {
         Icon(
             painter = painterResource(id = icon),

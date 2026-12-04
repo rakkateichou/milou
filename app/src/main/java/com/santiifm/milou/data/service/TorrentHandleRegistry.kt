@@ -88,7 +88,9 @@ class TorrentHandleRegistry @Inject constructor(
         handles.remove(optimizedMagnet)?.let { handle ->
             if (handle.isValid) {
                 try {
-                    session.remove(handle)
+                    // Milou r: also drop the torrent's part file (.<infohash>.parts): it holds the pieces shared
+                    // with neighbouring files, a few MB per download, and nothing else ever deletes it.
+                    session.remove(handle, org.libtorrent4j.SessionHandle.DELETE_PARTFILE)
                 } catch (e: Exception) {
                     Log.e(TAG, "Error removing torrent: ${e.message}")
                 }

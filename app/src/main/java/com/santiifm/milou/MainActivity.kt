@@ -4,6 +4,8 @@ import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -27,11 +29,14 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
-import androidx.core.view.WindowCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -79,8 +84,10 @@ class MainActivity : ComponentActivity() {
         shortcuts.dispatch(event) || super.dispatchKeyEvent(event)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Milou r: transparent system bars with the app drawn behind them, icons light or dark with the system
+        // theme (as MilouTheme). Before, Android 13 drew the status bar in the XML theme's light-theme grey.
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        WindowCompat.setDecorFitsSystemWindows(window, false)
         setContent {
             CompositionLocalProvider(LocalGamepadShortcuts provides shortcuts) {
             MilouTheme {
@@ -135,14 +142,30 @@ class MainActivity : ComponentActivity() {
                     ) { innerPadding ->
                         Row(Modifier.padding(innerPadding).fillMaxSize()) {
                             if (wide) {
-                                NavigationRail(modifier = Modifier.fillMaxHeight()) {
+                                // Focus coming into the rail lands on the page you're on. That includes focus Android
+                                // hands out after the focused button vanished (a row deleted, Details > Downloads),
+                                // which otherwise went to the first item, Browse, whatever page was open.
+                                val railFocus = remember { DESTINATIONS.associate { it.route to FocusRequester() } }
+                                val selectedRoute = DESTINATIONS.firstOrNull { isSelected(currentRoute, it.route) }?.route
+                                NavigationRail(
+                                    modifier = Modifier.fillMaxHeight()
+                                        .focusProperties {
+                                            onEnter = {
+                                                selectedRoute?.let { route ->
+                                                    try { railFocus.getValue(route).requestFocus() } catch (_: Exception) {}
+                                                }
+                                            }
+                                        }
+                                        .focusGroup(),
+                                ) {
                                     DESTINATIONS.forEach { d ->
                                         NavigationRailItem(
                                             selected = isSelected(currentRoute, d.route),
                                             onClick = { go(navController, d.route) },
                                             icon = { NavIcon(d, activeDownloads) },
                                             label = { Text(d.label) },
-                                            modifier = Modifier.focusRing(RoundedCornerShape(16.dp)),
+                                            modifier = Modifier.focusRequester(railFocus.getValue(d.route))
+                                                .focusRing(RoundedCornerShape(16.dp)),
                                         )
                                     }
                                 }

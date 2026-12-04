@@ -5,6 +5,7 @@ import android.content.Intent
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
 import com.santiifm.milou.core.install.InstallPlanner
+import com.santiifm.milou.core.torrent.TorrentCache
 import com.santiifm.milou.data.library.InstallOutcome
 import com.santiifm.milou.data.library.LibraryInstaller
 import com.santiifm.milou.data.library.LibraryLocator
@@ -299,7 +300,7 @@ class DownloadService @Inject constructor(
             if (libraryMode) {
                 installIntoLibrary(file, internalFile)
                 internalFile.delete()
-                internalFile.parentFile?.takeIf { it.list()?.isEmpty() == true }?.delete()
+                TorrentCache.pruneEmptyDirs(internalFile.parentFile, File(context.cacheDir, "torrent_data"))
                 torrentDownloadService.finishDownload(file)
                 checkServiceLifecycle()
                 return
@@ -335,7 +336,7 @@ class DownloadService @Inject constructor(
 
             // Clean up cache
             internalFile.delete()
-            internalFile.parentFile?.takeIf { it.list()?.isEmpty() == true }?.delete()
+            TorrentCache.pruneEmptyDirs(internalFile.parentFile, File(context.cacheDir, "torrent_data"))
 
             // Release handle only when no sibling files still downloading from same torrent
             torrentDownloadService.finishDownload(file)
