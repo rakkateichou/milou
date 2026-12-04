@@ -13,3 +13,7 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Milou r signing key (CI writes these from secrets)
+*.jks
+keystore.properties

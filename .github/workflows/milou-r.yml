@@ -1,0 +1,164 @@
+name: Milou r
+
+# Builds Milou r: this fork's commits (branch milou-r) rebased onto upstream milou, signed with the fork's key and
+# published as a GitHub release, which Obtainium installs. See FORK.md.
+#   schedule, manual run, push to milou-r: release when upstream or milou-r changed since the last release
+#   pull request to milou-r: unit tests + a signed APK as a workflow artifact (no rebase, no release)
+# The rebase only happens inside the run: the branch itself is never rewritten.
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Build and release even when nothing changed
+        type: boolean
+        default: false
+  push:
+    branches: [milou-r]
+    paths-ignore: ["**.md", "docs/**"]
+  pull_request:
+    branches: [milou-r]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: milou-r-${{ github.event_name == 'pull_request' && github.ref || 'release' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  UPSTREAM: santiifm/milou
+  UPSTREAM_BRANCH: master
+  # The fork's signing certificate: a release signed with anything else could not update the installed app.
+  CERT_SHA256: 6c89d93d0b38d8f20702771accef0dc03c84216cca764077ac07a8992da24e0e
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Decide whether to release
+        id: plan
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force || false }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags "https://github.com/$UPSTREAM.git" "+refs/heads/$UPSTREAM_BRANCH:refs/remotes/upstream/base"
+          key="$(git rev-parse upstream/base)@$(git rev-parse HEAD)"
+          last=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --limit 1 --json tagName -q '.[0].tagName // ""')
+          last_key=""
+          [ -n "$last" ] && last_key=$(gh release view "$last" -R "$GITHUB_REPOSITORY" --json body -q .body | sed -n 's/^build-key: //p')
+          count=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --limit 1000 --json tagName -q length)
+          echo "this build $key, last release $last ($last_key)"
+          if [ "$key" = "$last_key" ] && [ "$FORCE" != true ]; then
+            echo "Nothing new since $last."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+          { echo "key=$key"; echo "number=$((count + 1))"; } >> "$GITHUB_OUTPUT"
+
+      - name: Rebase onto upstream ${{ env.UPSTREAM_BRANCH }}
+        if: steps.plan.outputs.release == 'true'
+        run: |
+          set -euo pipefail
+          git config user.name "Milou r CI"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # A conflict stops the run here; the fork's commits then need rebasing by hand.
+          git rebase upstream/base
+          git log --format='%s (%h)' --no-merges upstream/base..HEAD > fork-commits.txt
+          cat fork-commits.txt
+
+      - name: Set up Java 21
+        if: github.event_name == 'pull_request' || steps.plan.outputs.release == 'true'
+        uses: actions/setup-java@v4
+        with:
+          java-version: "21"
+          distribution: temurin
+
+      - name: Set up Gradle
+        if: github.event_name == 'pull_request' || steps.plan.outputs.release == 'true'
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Configure the signing key
+        if: github.event_name == 'pull_request' || steps.plan.outputs.release == 'true'
+        env:
+          KEYSTORE: ${{ secrets.KEYSTORE }}
+          KEYSTORE_KEY_ALIAS: ${{ secrets.KEYSTORE_KEY_ALIAS }}
+          KEYSTORE_KEY_PASSWORD: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
+          KEYSTORE_STORE_PASSWORD: ${{ secrets.KEYSTORE_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [ -n "$KEYSTORE" ] || { echo "the KEYSTORE secret is missing"; exit 1; }
+          echo "$KEYSTORE" | base64 --decode > milou-r.jks
+          {
+            echo "storeFile=milou-r.jks"
+            echo "storePassword=$KEYSTORE_STORE_PASSWORD"
+            echo "keyAlias=$KEYSTORE_KEY_ALIAS"
+            echo "keyPassword=$KEYSTORE_KEY_PASSWORD"
+          } > keystore.properties
+
+      - name: Test and build
+        if: github.event_name == 'pull_request' || steps.plan.outputs.release == 'true'
+        env:
+          NUMBER: ${{ steps.plan.outputs.number }}
+        run: |
+          set -euo pipefail
+          build=()
+          [ -n "${NUMBER:-}" ] && build=("-PrBuild=$NUMBER")
+          ./gradlew "${build[@]}" :app:testReleaseUnitTest :app:assembleRelease
+          ./gradlew --stop
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: app/build/reports/tests/
+          if-no-files-found: ignore
+
+      - name: Check the signature
+        if: github.event_name == 'pull_request' || steps.plan.outputs.release == 'true'
+        run: |
+          set -euo pipefail
+          apk=$(ls app/build/outputs/apk/release/*.apk)
+          apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          "$apksigner" verify --print-certs "$apk" | tee certs.txt
+          grep -q "SHA-256 digest: $CERT_SHA256" certs.txt || { echo "the APK is not signed with the fork's key"; exit 1; }
+
+      - name: Upload the APK
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: milou-r-pr-${{ github.event.pull_request.number }}
+          path: app/build/outputs/apk/release/*.apk
+
+      - name: Publish the release
+        if: steps.plan.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: ${{ steps.plan.outputs.key }}
+        run: |
+          set -euo pipefail
+          dir=app/build/outputs/apk/release
+          version=$(jq -r '.elements[0].versionName' "$dir/output-metadata.json")
+          cp "$dir"/*.apk "Milou-r-$version.apk"
+          {
+            echo "Upstream milou ($UPSTREAM_BRANCH at $(git rev-parse --short upstream/base)) with this fork's changes:"
+            echo
+            sed 's/^/- /' fork-commits.txt
+            echo
+            echo "Built from milou-r at $GITHUB_SHA, rebased onto upstream during the build."
+            echo
+            echo "build-key: $KEY"
+          } > notes.md
+          gh release create "$version" "Milou-r-$version.apk" -R "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "Milou r $version" --notes-file notes.md --latest

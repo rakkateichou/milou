@@ -21,7 +21,7 @@ class VersionCheckerService @Inject constructor(
 ) {
     
     companion object {
-        private const val GITHUB_API_URL = "https://api.github.com/repos/santiifm/milou/releases"
+        private const val GITHUB_API_URL = "https://api.github.com/repos/rakkateichou/milou/releases"
         private const val REQUEST_TIMEOUT = 10000 // 10 seconds
     }
     
