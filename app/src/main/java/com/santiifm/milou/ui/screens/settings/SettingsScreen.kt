@@ -71,6 +71,8 @@ fun SettingsScreen(
     ) {
         Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.titleLarge)
 
+        LibrarySettingsSection() // Milou r
+
         OutlinedTextField(
             value = uiState.downloadDirectory,
             onValueChange = { },

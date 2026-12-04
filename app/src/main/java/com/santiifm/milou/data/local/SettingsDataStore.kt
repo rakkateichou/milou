@@ -24,7 +24,20 @@ object SettingsKeys {
     val AUTO_UNZIP = booleanPreferencesKey("auto_unzip")
     val CONCURRENT_DOWNLOADS = intPreferencesKey("concurrent_downloads")
     val CONSOLE_DOWNLOAD_DIRECTORIES = stringSetPreferencesKey("console_download_directories")
+
+    // Milou r
+    val LIBRARY_MODE = booleanPreferencesKey("r_library_mode")
+    val LIBRARY_ROOT = stringPreferencesKey("r_library_root")
+    val KEEP_ZIP = booleanPreferencesKey("r_keep_zip")
+    val DISC_LAYOUT = stringPreferencesKey("r_disc_layout")
+    val PLATFORM_OVERRIDES = stringSetPreferencesKey("r_platform_overrides")
+    val BROWSE_FILTER = stringPreferencesKey("r_browse_filter")
+    val BROWSE_GRID = booleanPreferencesKey("r_browse_grid")
+    val ROMS_TREE_URI = stringPreferencesKey("r_roms_tree_uri")
 }
+
+/** Milou r: where the ES-DE style library lives unless the user picks another folder. */
+const val DEFAULT_LIBRARY_ROOT = "/storage/emulated/0/ROMs"
 
 @Singleton
 class SettingsDataStore @Inject constructor(
@@ -51,6 +64,36 @@ class SettingsDataStore @Inject constructor(
             key to value
         }
     }
+
+    // Milou r
+    val libraryMode: Flow<Boolean> = context.dataStore.data.map { it[SettingsKeys.LIBRARY_MODE] ?: true }
+    val libraryRoot: Flow<String> = context.dataStore.data.map {
+        it[SettingsKeys.LIBRARY_ROOT]?.takeIf { root -> root.isNotBlank() } ?: DEFAULT_LIBRARY_ROOT
+    }
+    val keepZip: Flow<Boolean> = context.dataStore.data.map { it[SettingsKeys.KEEP_ZIP] ?: true }
+    val discLayout: Flow<String> = context.dataStore.data.map { it[SettingsKeys.DISC_LAYOUT] ?: "SUBFOLDER" }
+    val platformOverrides: Flow<Map<String, String>> = context.dataStore.data.map { preferences ->
+        (preferences[SettingsKeys.PLATFORM_OVERRIDES] ?: emptySet()).mapNotNull {
+            val parts = it.split(":", limit = 2)
+            if (parts.size == 2 && parts[1].isNotBlank()) parts[0] to parts[1] else null
+        }.toMap()
+    }
+    val browseFilter: Flow<String> = context.dataStore.data.map { it[SettingsKeys.BROWSE_FILTER] ?: "" }
+    val browseGrid: Flow<Boolean> = context.dataStore.data.map { it[SettingsKeys.BROWSE_GRID] ?: true }
+    val romsTreeUri: Flow<String> = context.dataStore.data.map { it[SettingsKeys.ROMS_TREE_URI] ?: "" }
+
+    suspend fun setLibraryMode(enabled: Boolean) = context.dataStore.edit { it[SettingsKeys.LIBRARY_MODE] = enabled }
+    suspend fun setLibraryRoot(path: String) = context.dataStore.edit { it[SettingsKeys.LIBRARY_ROOT] = path.trim().trimEnd('/') }
+    suspend fun setKeepZip(enabled: Boolean) = context.dataStore.edit { it[SettingsKeys.KEEP_ZIP] = enabled }
+    suspend fun setDiscLayout(layout: String) = context.dataStore.edit { it[SettingsKeys.DISC_LAYOUT] = layout }
+    suspend fun setPlatformOverride(consoleId: String, platformId: String) = context.dataStore.edit { settings ->
+        val current = (settings[SettingsKeys.PLATFORM_OVERRIDES] ?: emptySet()).filterNot { it.startsWith("$consoleId:") }.toMutableSet()
+        if (platformId.isNotBlank()) current.add("$consoleId:${platformId.trim()}")
+        settings[SettingsKeys.PLATFORM_OVERRIDES] = current
+    }
+    suspend fun setBrowseFilter(encoded: String) = context.dataStore.edit { it[SettingsKeys.BROWSE_FILTER] = encoded }
+    suspend fun setBrowseGrid(grid: Boolean) = context.dataStore.edit { it[SettingsKeys.BROWSE_GRID] = grid }
+    suspend fun setRomsTreeUri(uri: String) = context.dataStore.edit { it[SettingsKeys.ROMS_TREE_URI] = uri }
 
     suspend fun updateDownloadDirectory(path: String) = context.dataStore.edit { it[SettingsKeys.DOWNLOAD_DIRECTORY] = path }
     suspend fun setSeparateByConsole(enabled: Boolean) = context.dataStore.edit { it[SettingsKeys.SEPARATE_BY_CONSOLE] = enabled }

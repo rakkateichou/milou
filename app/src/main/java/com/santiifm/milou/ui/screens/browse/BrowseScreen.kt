@@ -1,0 +1,502 @@
+package com.santiifm.milou.ui.screens.browse
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.navigation.NavController
+import com.santiifm.milou.R
+import com.santiifm.milou.core.browse.SortField
+import com.santiifm.milou.data.local.dao.BrowseRow
+import com.santiifm.milou.data.local.entity.DownloadableFileEntity
+import com.santiifm.milou.data.local.entity.splitBars
+import com.santiifm.milou.data.model.DownloadItemModel
+import com.santiifm.milou.data.model.DownloadStatus
+import com.santiifm.milou.ui.navigation.NavRoutes
+import com.santiifm.milou.util.FileSizeFormat
+import java.text.NumberFormat
+
+/** The id of the card to focus when the browse screen shows (the game last opened), so B lands back on it. */
+private var focusOnReturn: Long = -1L
+
+@Composable
+fun BrowseScreen(
+    navController: NavController,
+    viewModel: BrowseViewModel = hiltViewModel(),
+) {
+    val state by viewModel.state.collectAsState()
+    val downloads by viewModel.downloads.collectAsState()
+    val context = LocalContext.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val searchFocus = remember { FocusRequester() }
+    var showFilters by rememberSaveable { mutableStateOf(false) }
+    val labels = remember(state.consoles) { state.consoles.associate { it.id to it.label } }
+
+    val openDetails: (DownloadableFileEntity) -> Unit = { file ->
+        focusOnReturn = file.id
+        navController.navigate(NavRoutes.Details.of(file.id))
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .onPreviewKeyEvent { e ->
+                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (e.key) {
+                    Key.ButtonX -> { showFilters = !showFilters; true }
+                    Key.ButtonY -> { searchFocus.requestFocus(); keyboard?.show(); true }
+                    Key.ButtonL1 -> { viewModel.stepConsole(-1); true }
+                    Key.ButtonR1 -> { viewModel.stepConsole(1); true }
+                    Key.ButtonSelect -> { viewModel.cycleSort(); true }
+                    else -> false
+                }
+            }
+    ) {
+        if (showFilters) {
+            FilterPanel(
+                state = state,
+                viewModel = viewModel,
+                onClose = { showFilters = false },
+                modifier = Modifier.width(280.dp).fillMaxHeight(),
+            )
+        }
+
+        Column(modifier = Modifier.weight(1f).fillMaxHeight().padding(horizontal = 12.dp)) {
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = state.spec.query,
+                    onValueChange = viewModel::setQuery,
+                    singleLine = true,
+                    placeholder = { Text("Search  (Y)") },
+                    leadingIcon = { Icon(painterResource(R.drawable.ic_search), contentDescription = null) },
+                    trailingIcon = {
+                        if (state.spec.query.isNotEmpty()) {
+                            IconButton(onClick = { viewModel.setQuery("") }) {
+                                Icon(painterResource(R.drawable.ic_clear_filter), contentDescription = "Clear search")
+                            }
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = {
+                        keyboard?.hide()
+                        focusManager.clearFocus()
+                    }),
+                    modifier = Modifier.weight(1f).focusRequester(searchFocus),
+                )
+                Spacer(Modifier.width(8.dp))
+                SortButton(state.spec.sort, state.spec.ascending, viewModel::setSort)
+                IconButton(onClick = { viewModel.setGrid(!state.grid) }) {
+                    Icon(
+                        painterResource(if (state.grid) R.drawable.ic_view_list else R.drawable.ic_grid_view),
+                        contentDescription = if (state.grid) "Show as list" else "Show as grid",
+                    )
+                }
+                BadgedBox(badge = { if (state.spec.activeCount > 0) Badge { Text("${state.spec.activeCount}") } }) {
+                    IconButton(onClick = { showFilters = !showFilters }) {
+                        Icon(painterResource(R.drawable.ic_filter), contentDescription = "Filters (X)")
+                    }
+                }
+            }
+
+            ConsoleChips(state, viewModel)
+
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
+                Text(
+                    "${NumberFormat.getIntegerInstance().format(state.total)} results",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (state.loading) {
+                    Spacer(Modifier.width(8.dp))
+                    CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 2.dp)
+                }
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "A open · X filters · Y search · L1/R1 console · Select sort",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    maxLines = 1,
+                )
+            }
+
+            if (state.libraryMode && !state.libraryAccess) {
+                Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "To install games into your ROMs folder, Milou r needs \"All files access\".",
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Button(onClick = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}"))
+                                )
+                            }
+                        }) { Text("Allow") }
+                    }
+                }
+            }
+
+            if (state.catalogEmpty && !state.loading) {
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("The catalog is empty.", style = MaterialTheme.typography.titleMedium)
+                    Text("Add or rescan sources to fill it.", style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(12.dp))
+                    Button(onClick = { navController.navigate(NavRoutes.Sources.route) }) { Text("Sources") }
+                }
+            } else if (state.grid) {
+                ResultsGrid(state, downloads, labels, viewModel, openDetails)
+            } else {
+                ResultsList(state, downloads, labels, viewModel, openDetails)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SortButton(sort: SortField, ascending: Boolean, onSort: (SortField) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { open = true }) {
+            Icon(painterResource(R.drawable.ic_sort), contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("${sortLabel(sort)} ${if (ascending) "↑" else "↓"}")
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            SortField.entries.forEach { field ->
+                DropdownMenuItem(
+                    text = { Text(sortLabel(field) + if (field == sort) (if (ascending) "  ↑" else "  ↓") else "") },
+                    onClick = { onSort(field); open = false },
+                )
+            }
+        }
+    }
+}
+
+private fun sortLabel(field: SortField) = when (field) {
+    SortField.NAME -> "Name"
+    SortField.SIZE -> "Size"
+    SortField.ADDED -> "Added"
+    SortField.REGION -> "Region"
+}
+
+@Composable
+private fun ConsoleChips(state: BrowseUiState, viewModel: BrowseViewModel) {
+    val selected = state.spec.consoleIds
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
+        item {
+            FilterChip(
+                selected = selected.isEmpty(),
+                onClick = { viewModel.onlyConsole(null) },
+                label = { Text("All") },
+            )
+        }
+        items(state.consoles.filter { it.count > 0 || it.id in selected }, key = { it.id }) { chip ->
+            FilterChip(
+                selected = chip.id in selected,
+                onClick = { viewModel.toggleConsole(chip.id) },
+                label = { Text("${chip.label}  ${chip.count}") },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ResultsGrid(
+    state: BrowseUiState,
+    downloads: Map<String, DownloadItemModel>,
+    labels: Map<String, String>,
+    viewModel: BrowseViewModel,
+    open: (DownloadableFileEntity) -> Unit,
+) {
+    val gridState = rememberLazyGridState()
+    LaunchedEffect(gridState, state.rows.size) {
+        snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+            .collect { last -> if (last >= state.rows.size - 24) viewModel.loadMore() }
+    }
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(132.dp),
+        state = gridState,
+        contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        items(state.rows, key = { it.file.id }) { row ->
+            GameCard(row, downloads[row.file.fileName], labels[row.file.consoleId] ?: "", open, isFirst = row === state.rows.firstOrNull())
+        }
+    }
+}
+
+@Composable
+private fun ResultsList(
+    state: BrowseUiState,
+    downloads: Map<String, DownloadItemModel>,
+    labels: Map<String, String>,
+    viewModel: BrowseViewModel,
+    open: (DownloadableFileEntity) -> Unit,
+) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(listState, state.rows.size) {
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+            .collect { last -> if (last >= state.rows.size - 24) viewModel.loadMore() }
+    }
+    LazyColumn(
+        state = listState,
+        contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        items(state.rows, key = { it.file.id }) { row ->
+            GameRow(row, downloads[row.file.fileName], labels[row.file.consoleId] ?: "", open, isFirst = row === state.rows.firstOrNull())
+        }
+    }
+}
+
+/** Focus handling shared by cards and rows: a visible frame, and focus back on the game last opened. */
+@Composable
+private fun rememberCardFocus(id: Long, isFirst: Boolean): Pair<FocusRequester, Boolean> {
+    val requester = remember { FocusRequester() }
+    val target = focusOnReturn
+    LaunchedEffect(id) {
+        if (id == target || (target == -1L && isFirst)) {
+            focusOnReturn = 0L
+            try { requester.requestFocus() } catch (_: Exception) {}
+        }
+    }
+    return requester to (id == target)
+}
+
+@Composable
+private fun GameCard(
+    row: BrowseRow,
+    download: DownloadItemModel?,
+    label: String,
+    open: (DownloadableFileEntity) -> Unit,
+    isFirst: Boolean,
+) {
+    val file = row.file
+    var focused by remember { mutableStateOf(false) }
+    val (requester, _) = rememberCardFocus(file.id, isFirst)
+    Surface(
+        onClick = { open(file) },
+        shape = RoundedCornerShape(10.dp),
+        border = if (focused) BorderStroke(3.dp, MaterialTheme.colorScheme.primary)
+            else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+        tonalElevation = if (focused) 6.dp else 1.dp,
+        modifier = Modifier
+            .focusRequester(requester)
+            .onFocusChanged { focused = it.isFocused }
+            .graphicsLayer { val s = if (focused) 1.04f else 1f; scaleX = s; scaleY = s },
+    ) {
+        Column {
+            Box(Modifier.fillMaxWidth().aspectRatio(0.8f)) {
+                CoverImage(file, label, modifier = Modifier.fillMaxSize())
+                StatusBadge(row.inLibrary, download, Modifier.align(Alignment.TopEnd).padding(4.dp))
+                DownloadBar(download, Modifier.align(Alignment.BottomCenter))
+            }
+            Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                Text(
+                    file.displayTitle.ifEmpty { file.name },
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    subtitle(file),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val tags = flagLabels(file)
+                if (tags.isNotEmpty()) {
+                    Text(
+                        tags.joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.tertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GameRow(
+    row: BrowseRow,
+    download: DownloadItemModel?,
+    label: String,
+    open: (DownloadableFileEntity) -> Unit,
+    isFirst: Boolean,
+) {
+    val file = row.file
+    var focused by remember { mutableStateOf(false) }
+    val (requester, _) = rememberCardFocus(file.id, isFirst)
+    Surface(
+        onClick = { open(file) },
+        shape = RoundedCornerShape(8.dp),
+        border = if (focused) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+        tonalElevation = if (focused) 6.dp else 1.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .focusRequester(requester)
+            .onFocusChanged { focused = it.isFocused },
+    ) {
+        Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            CoverImage(file, label, modifier = Modifier.size(52.dp).clip(RoundedCornerShape(6.dp)), compact = true)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    file.displayTitle.ifEmpty { file.name },
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    "$label · ${subtitle(file)}" + flagLabels(file).joinToString("") { " · $it" },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                DownloadBar(download, Modifier.fillMaxWidth().padding(top = 2.dp))
+            }
+            StatusBadge(row.inLibrary, download, Modifier.padding(start = 6.dp))
+        }
+    }
+}
+
+@Composable
+private fun StatusBadge(inLibrary: Boolean, download: DownloadItemModel?, modifier: Modifier) {
+    val status = download?.status
+    val progress = download?.progress ?: 0f
+    val (text, color) = when {
+        status == DownloadStatus.FAILED -> "Failed" to MaterialTheme.colorScheme.error
+        status == DownloadStatus.DOWNLOADING -> "${(progress * 100).toInt()}%" to MaterialTheme.colorScheme.secondary
+        status == DownloadStatus.UNZIPPING || status == DownloadStatus.COPYING -> "Installing" to MaterialTheme.colorScheme.secondary
+        inLibrary || status == DownloadStatus.COMPLETED -> "✓ In library" to MaterialTheme.colorScheme.primary
+        else -> return
+    }
+    Surface(color = color, shape = RoundedCornerShape(6.dp), modifier = modifier) {
+        Text(
+            text,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+    }
+}
+
+@Composable
+private fun DownloadBar(download: DownloadItemModel?, modifier: Modifier) {
+    if (download == null) return
+    when (download.status) {
+        DownloadStatus.DOWNLOADING, DownloadStatus.UNZIPPING, DownloadStatus.COPYING ->
+            LinearProgressIndicator(progress = { download.progress }, modifier = modifier.fillMaxWidth().height(4.dp))
+        else -> {}
+    }
+}
+
+internal fun subtitle(file: DownloadableFileEntity): String {
+    val regions = splitBars(file.regions).joinToString(", ").ifEmpty { "—" }
+    val disc = if (file.disc > 0) " · Disc ${file.disc}" else ""
+    return "$regions$disc · ${FileSizeFormat.format(file.fileSize)}"
+}
+
+internal fun flagLabels(file: DownloadableFileEntity): List<String> = buildList {
+    val f = file.flags
+    fun has(bit: Int) = f and bit != 0
+    if (has(com.santiifm.milou.core.naming.RomFlags.BIOS)) add("BIOS")
+    if (has(com.santiifm.milou.core.naming.RomFlags.BETA)) add("Beta")
+    if (has(com.santiifm.milou.core.naming.RomFlags.PROTO)) add("Proto")
+    if (has(com.santiifm.milou.core.naming.RomFlags.DEMO)) add("Demo")
+    if (has(com.santiifm.milou.core.naming.RomFlags.DEBUG)) add("Debug")
+    if (has(com.santiifm.milou.core.naming.RomFlags.HACK)) add("Hack")
+    if (has(com.santiifm.milou.core.naming.RomFlags.UNLICENSED)) add("Unl")
+    if (has(com.santiifm.milou.core.naming.RomFlags.PIRATE)) add("Pirate")
+    if (has(com.santiifm.milou.core.naming.RomFlags.RERELEASE)) add("Re-release")
+    if (has(com.santiifm.milou.core.naming.RomFlags.ALT)) add("Alt")
+    if (has(com.santiifm.milou.core.naming.RomFlags.SUBSET)) add("RA subset")
+    if (has(com.santiifm.milou.core.naming.RomFlags.BAD_DUMP)) add("Bad dump")
+    if (file.contentType == "RETROACHIEVEMENTS") add("RA")
+}

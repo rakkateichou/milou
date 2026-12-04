@@ -4,6 +4,7 @@ import android.util.Log
 import com.santiifm.milou.data.local.dao.DownloadableFileDao
 import com.santiifm.milou.data.local.entity.DownloadableFileEntity
 import com.santiifm.milou.data.local.entity.FileTagEntity
+import com.santiifm.milou.data.local.entity.withRomInfo
 import com.santiifm.milou.data.model.Console
 import com.santiifm.milou.data.model.UrlEntry
 import com.santiifm.milou.data.state.RescanStateHolder
@@ -69,7 +70,7 @@ class TorrentScrapingService @Inject constructor(
                     fileExtension = entry.fileName.substringAfterLast('.', ""),
                     torrentFileIndex = entry.fileIndex,
                     torrentMagnet = magnet
-                )
+                ).withRomInfo(urlEntry.contentType.name)
                 val tagEntities = tagStrings.map { FileTagEntity(fileId = 0, tag = it) }
                 val contentTypeTag = FileTagEntity(
                     fileId = 0,
