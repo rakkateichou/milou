@@ -40,6 +40,7 @@ class CoverRepository @Inject constructor(
     suspend fun coverUrl(consoleId: String, baseName: String): String? {
         val key = "$consoleId/$baseName"
         urls[key]?.let { return it.ifEmpty { null } }
+        if (!LibretroThumbnails.wantsCover(baseName)) return null
         val system = locator.platformFor(consoleId)?.libretroSystem ?: return null
         val index = index(system)
         val name = if (index != null) LibretroThumbnails.bestMatch(baseName, index) else LibretroThumbnails.thumbnailName(baseName)

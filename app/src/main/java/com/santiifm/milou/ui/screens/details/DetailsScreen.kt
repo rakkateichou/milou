@@ -55,6 +55,7 @@ import com.santiifm.milou.R
 import com.santiifm.milou.data.local.entity.DownloadableFileEntity
 import com.santiifm.milou.data.local.entity.splitBars
 import com.santiifm.milou.data.model.DownloadStatus
+import com.santiifm.milou.ui.input.focusRing
 import com.santiifm.milou.ui.navigation.NavRoutes
 import com.santiifm.milou.ui.screens.browse.CoverImage
 import com.santiifm.milou.ui.screens.browse.flagLabels
@@ -116,9 +117,22 @@ fun DetailsScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { confirmRemove = false; viewModel.uninstall() }) { Text("Remove") }
+                TextButton(
+                    onClick = { confirmRemove = false; viewModel.uninstall() },
+                    modifier = Modifier.focusRing(PillShape),
+                ) { Text("Remove") }
             },
-            dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("Cancel") } },
+            dismissButton = {
+                // With a D-pad, start on Cancel so A doesn't remove anything by accident; right goes to Remove.
+                val cancelFocus = remember { FocusRequester() }
+                LaunchedEffect(Unit) {
+                    if (inputMode == InputMode.Keyboard) try { cancelFocus.requestFocus() } catch (_: Exception) {}
+                }
+                TextButton(
+                    onClick = { confirmRemove = false },
+                    modifier = Modifier.focusRequester(cancelFocus).focusRing(PillShape),
+                ) { Text("Cancel") }
+            },
         )
     }
 
@@ -201,21 +215,27 @@ fun DetailsScreen(
                     Button(
                         onClick = viewModel::download,
                         enabled = !busy,
-                        modifier = Modifier.focusRequester(primaryFocus),
+                        modifier = Modifier.focusRequester(primaryFocus)
+                            .focusRing(PillShape, MaterialTheme.colorScheme.onSurface),
                     ) {
                         Icon(painterResource(R.drawable.ic_download), contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(if (state.inLibrary.isNotEmpty()) "Download again" else "Download & install")
                     }
                     if (state.discs.size > 1) {
-                        OutlinedButton(onClick = viewModel::downloadAllDiscs, enabled = !busy) {
+                        OutlinedButton(onClick = viewModel::downloadAllDiscs, enabled = !busy, modifier = Modifier.focusRing(PillShape)) {
                             Text("All ${state.discs.size} discs")
                         }
                     }
                     if (state.install != null) {
-                        OutlinedButton(onClick = { confirmRemove = true }) { Text("Remove from library") }
+                        OutlinedButton(onClick = { confirmRemove = true }, modifier = Modifier.focusRing(PillShape)) {
+                            Text("Remove from library")
+                        }
                     }
-                    TextButton(onClick = { navController.navigate(NavRoutes.Downloads.route) }) { Text("Downloads") }
+                    TextButton(
+                        onClick = { navController.navigate(NavRoutes.Downloads.route) },
+                        modifier = Modifier.focusRing(PillShape),
+                    ) { Text("Downloads") }
                 }
 
                 if (state.versions.isNotEmpty()) {
@@ -235,6 +255,9 @@ fun DetailsScreen(
         }
     }
 }
+
+/** Material buttons are pills: the focus outline follows their shape. */
+private val PillShape = RoundedCornerShape(50)
 
 @Composable
 private fun Fact(text: String) {

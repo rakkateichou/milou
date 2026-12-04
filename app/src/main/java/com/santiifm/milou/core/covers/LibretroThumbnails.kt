@@ -33,11 +33,19 @@ object LibretroThumbnails {
     fun encode(segment: String): String = URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
 
     /**
+     * Whether a catalog entry should get box art at all. BIOS and firmware dumps have no box: libretro gives all
+     * SNES enhancement chips (DSP1, ST010, Super Game Boy CPU...) one shared placeholder box, which looks like a
+     * game cover, so they keep the plain console tile instead.
+     */
+    fun wantsCover(baseName: String): Boolean = !RomName.parse("$baseName.x").isBios
+
+    /**
      * Thumbnail names to try for [baseName], best first, when no index of the system's thumbnails is at hand:
      * the exact name, then the title with its first region only, then the title with common regions.
      */
     fun candidates(baseName: String): List<String> {
         val info = RomName.parse("$baseName.x")
+        if (info.isBios) return emptyList()
         val out = LinkedHashSet<String>()
         out += thumbnailName(info.baseName)
         val title = info.title
@@ -53,6 +61,7 @@ object LibretroThumbnails {
      * (so "Game (USA) (Rev 1)" gets "Game (USA)", and a Japanese-only game gets the Japanese box).
      */
     fun bestMatch(baseName: String, names: ThumbnailIndex): String? {
+        if (!wantsCover(baseName)) return null
         val exact = thumbnailName(baseName)
         if (names.contains(exact)) return exact
         val info = RomName.parse("$baseName.x")

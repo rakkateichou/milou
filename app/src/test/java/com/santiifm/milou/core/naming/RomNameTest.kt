@@ -124,6 +124,16 @@ class RomNameTest {
     }
 
     @Test
+    fun `SNES enhancement chips are firmware, not games`() {
+        val dsp = RomName.parse("DSP2 (World) (Enhancement Chip).zip")
+        assertTrue(dsp.isBios)
+        assertEquals("DSP2", dsp.title)
+        assertTrue(RomName.parse("Super Game Boy SGB-CPU (World) (Enhancement Chip).zip").isBios)
+        // The Super Game Boy cartridge itself is a game entry.
+        assertFalse(RomName.parse("Super Game Boy (World) (Rev 2).zip").isBios)
+    }
+
+    @Test
     fun `tools and memory cards are not games`() {
         assertTrue(has(RomName.parse("ePSXe-2.0.5.msi"), RomFlags.NOT_A_GAME))
         assertTrue(has(RomName.parse("Mcd001.mcr"), RomFlags.NOT_A_GAME))

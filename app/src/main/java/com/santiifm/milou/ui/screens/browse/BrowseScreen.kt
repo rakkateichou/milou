@@ -218,7 +218,7 @@ fun BrowseScreen(
 
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
                 Text(
-                    "${NumberFormat.getIntegerInstance().format(state.total)} results",
+                    "${NumberFormat.getIntegerInstance().format(state.total)} ${if (state.total == 1) "result" else "results"}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

@@ -1,6 +1,7 @@
 package com.santiifm.milou.core.covers
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -29,6 +30,18 @@ class LibretroThumbnailsTest {
     fun `exact name wins`() {
         val index = ThumbnailIndex(listOf("Chrono Trigger (USA)", "Chrono Trigger (Japan)"))
         assertEquals("Chrono Trigger (Japan)", LibretroThumbnails.bestMatch("Chrono Trigger (Japan)", index))
+    }
+
+    @Test
+    fun `bios and firmware get no box art`() {
+        // libretro has these names, but every SNES enhancement chip shares one placeholder box that looks like a game.
+        val index = ThumbnailIndex(listOf("DSP2 (World) (Enhancement Chip)", "XBAND (USA)", "[BIOS] Game Boy Advance (World)"))
+        assertNull(LibretroThumbnails.bestMatch("DSP2 (World) (Enhancement Chip)", index))
+        assertNull(LibretroThumbnails.bestMatch("[BIOS] Game Boy Advance (World)", index))
+        assertTrue(LibretroThumbnails.candidates("DSP2 (World) (Enhancement Chip)").isEmpty())
+        assertFalse(LibretroThumbnails.wantsCover("ST010 (Japan, USA) (Enhancement Chip)"))
+        assertTrue(LibretroThumbnails.wantsCover("XBAND (USA)"))
+        assertEquals("XBAND (USA)", LibretroThumbnails.bestMatch("XBAND (USA)", index))
     }
 
     @Test

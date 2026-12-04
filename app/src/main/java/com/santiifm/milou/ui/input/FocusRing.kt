@@ -10,6 +10,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
 
@@ -18,9 +19,12 @@ import androidx.compose.ui.unit.dp
  * to follow from across the room; this matches the outline the game cards get.
  */
 @Composable
-fun Modifier.focusRing(shape: Shape = RoundedCornerShape(8.dp)): Modifier {
+fun Modifier.focusRing(
+    shape: Shape = RoundedCornerShape(8.dp),
+    /** Use a contrasting colour on things that are already filled with the primary colour. */
+    color: Color = MaterialTheme.colorScheme.primary,
+): Modifier {
     var focused by remember { mutableStateOf(false) }
-    val color = MaterialTheme.colorScheme.primary
     return this
         .onFocusChanged { focused = it.isFocused }
         .then(if (focused) Modifier.border(2.dp, color, shape) else Modifier)
