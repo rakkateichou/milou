@@ -88,6 +88,14 @@ fun DetailsScreen(
     val label = state.platform?.shortName ?: state.consoleName
     var confirmRemove by remember { mutableStateOf(false) }
     val install = state.install
+    // After a removal the Remove button is gone: with a D-pad, focus goes back to the main button.
+    var wasInstalled by remember { mutableStateOf(install != null) }
+    LaunchedEffect(install != null) {
+        if (wasInstalled && install == null && inputMode == InputMode.Keyboard) {
+            try { primaryFocus.requestFocus() } catch (_: Exception) {}
+        }
+        wasInstalled = install != null
+    }
     if (confirmRemove && install != null) {
         val shownRoot = state.libraryRoot.substringBeforeLast('/') + "/"
         val paths = install.paths.lines().filter { it.isNotBlank() }.map { it.removePrefix(shownRoot) }
