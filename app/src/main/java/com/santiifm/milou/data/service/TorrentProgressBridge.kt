@@ -1,6 +1,7 @@
 package com.santiifm.milou.data.service
 
 import android.util.Log
+import com.santiifm.milou.core.torrent.TorrentFiles
 import com.santiifm.milou.data.model.DownloadStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -86,19 +87,17 @@ class TorrentProgressBridge @Inject constructor(
             val total = info.expectedSize
             if (total <= 0) return@forEach
 
+            // Milou r: this file's own progress only. The torrent's progress counts wanted pieces, and with
+            // nothing wanted yet it reads as done.
             val fileProgressBytes = try { handle.fileProgress() } catch (e: Exception) { null }
-            val downloaded = if (fileProgressBytes != null && info.fileIndex < fileProgressBytes.size) {
-                fileProgressBytes[info.fileIndex]
-            } else {
-                (status.progress() * total).toLong()
-            }
+            val downloaded = TorrentFiles.downloaded(fileProgressBytes, info.fileIndex)
             val progress = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
             val speedMBs = status.downloadPayloadRate() / (1024f * 1024f)
 
             val state = status.state()
             val isChecking = state == org.libtorrent4j.TorrentStatus.State.CHECKING_FILES ||
                              state == org.libtorrent4j.TorrentStatus.State.CHECKING_RESUME_DATA
-            val isFinished = downloaded >= total
+            val isFinished = TorrentFiles.isComplete(fileProgressBytes, info.fileIndex, total)
 
             val currentItem = progressTracker.downloads.value.find { it.fileName == fileName }
             val currentStatus = currentItem?.status
@@ -155,8 +154,17 @@ class TorrentProgressBridge @Inject constructor(
         val handle = alert.handle() ?: return
         val snapshot: Map<String, TrackedFile>
         synchronized(this) { snapshot = tracked.toMap() }
+        // Milou r: libtorrent also posts this when the torrent had nothing wanted (all files ignored right after
+        // the metadata came in). That alert can arrive just after a file is tracked, so only files whose own
+        // bytes are all in count as done; the others finish through the progress polling.
+        val fileProgress = try { handle.fileProgress() } catch (e: Exception) { null }
         snapshot.entries
             .filter { (_, info) -> info.handle.infoHash() == handle.infoHash() }
+            .filter { (fn, info) ->
+                TorrentFiles.isComplete(fileProgress, info.fileIndex, info.expectedSize).also { done ->
+                    if (!done) Log.d(TAG, "Torrent finished alert, but $fn isn't downloaded yet")
+                }
+            }
             .forEach { (fn, _) ->
                 val currentItem = progressTracker.downloads.value.find { it.fileName == fn }
                 if (currentItem?.status != DownloadStatus.UNZIPPING &&

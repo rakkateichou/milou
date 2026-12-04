@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -30,6 +31,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -212,18 +215,35 @@ fun DetailsScreen(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val busy = download?.status == DownloadStatus.DOWNLOADING || download?.status == DownloadStatus.UNZIPPING ||
                         download?.status == DownloadStatus.COPYING
+                    // While busy the buttons look disabled and do nothing, but stay enabled: a disabled button
+                    // drops the D-pad focus, which lands in the navigation rail and stays there after the download.
+                    val dimmed = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
                     Button(
-                        onClick = viewModel::download,
-                        enabled = !busy,
+                        onClick = { if (!busy) viewModel.download() },
+                        colors = if (busy) ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+                            contentColor = dimmed,
+                        ) else ButtonDefaults.buttonColors(),
                         modifier = Modifier.focusRequester(primaryFocus)
-                            .focusRing(PillShape, MaterialTheme.colorScheme.onSurface),
+                            .focusRing(PillShape, MaterialTheme.colorScheme.onSurface)
+                            .semantics { if (busy) disabled() },
                     ) {
                         Icon(painterResource(R.drawable.ic_download), contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (state.inLibrary.isNotEmpty()) "Download again" else "Download & install")
+                        Text(
+                            when {
+                                busy -> "Downloading…"
+                                state.inLibrary.isNotEmpty() -> "Download again"
+                                else -> "Download & install"
+                            }
+                        )
                     }
                     if (state.discs.size > 1) {
-                        OutlinedButton(onClick = viewModel::downloadAllDiscs, enabled = !busy, modifier = Modifier.focusRing(PillShape)) {
+                        OutlinedButton(
+                            onClick = { if (!busy) viewModel.downloadAllDiscs() },
+                            colors = if (busy) ButtonDefaults.outlinedButtonColors(contentColor = dimmed) else ButtonDefaults.outlinedButtonColors(),
+                            modifier = Modifier.focusRing(PillShape).semantics { if (busy) disabled() },
+                        ) {
                             Text("All ${state.discs.size} discs")
                         }
                     }
