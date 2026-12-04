@@ -59,6 +59,7 @@ import com.santiifm.milou.data.local.entity.DownloadableFileEntity
 import com.santiifm.milou.data.local.entity.splitBars
 import com.santiifm.milou.data.model.DownloadStatus
 import com.santiifm.milou.ui.input.focusRing
+import com.santiifm.milou.ui.input.rememberDialogStartFocus
 import com.santiifm.milou.ui.navigation.NavRoutes
 import com.santiifm.milou.ui.screens.browse.CoverImage
 import com.santiifm.milou.ui.screens.browse.flagLabels
@@ -127,10 +128,7 @@ fun DetailsScreen(
             },
             dismissButton = {
                 // With a D-pad, start on Cancel so A doesn't remove anything by accident; right goes to Remove.
-                val cancelFocus = remember { FocusRequester() }
-                LaunchedEffect(Unit) {
-                    if (inputMode == InputMode.Keyboard) try { cancelFocus.requestFocus() } catch (_: Exception) {}
-                }
+                val cancelFocus = rememberDialogStartFocus(inputMode == InputMode.Keyboard)
                 TextButton(
                     onClick = { confirmRemove = false },
                     modifier = Modifier.focusRequester(cancelFocus).focusRing(PillShape),
