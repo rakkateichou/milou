@@ -1,6 +1,7 @@
 package com.santiifm.milou
 
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -21,6 +22,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -41,6 +43,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.santiifm.milou.ui.components.MilouTopBar
+import com.santiifm.milou.ui.input.GamepadShortcuts
+import com.santiifm.milou.ui.input.LocalGamepadShortcuts
 import com.santiifm.milou.ui.navigation.NavRoutes
 import com.santiifm.milou.ui.screens.AppViewModel
 import com.santiifm.milou.ui.screens.browse.BrowseScreen
@@ -66,11 +70,17 @@ private val DESTINATIONS = listOf(
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+    private val shortcuts = GamepadShortcuts()
+
+    /** Gamepad shortcut buttons go to the screen on show before focus handling sees them. */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        shortcuts.dispatch(event) || super.dispatchKeyEvent(event)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContent {
+            CompositionLocalProvider(LocalGamepadShortcuts provides shortcuts) {
             MilouTheme {
                 val context = LocalContext.current
                 val sourcesViewModel: SourcesViewModel = hiltViewModel()
@@ -152,6 +162,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+            }
             }
         }
     }

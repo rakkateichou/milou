@@ -4,6 +4,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.view.KeyEvent as AndroidKeyEvent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -62,13 +64,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -84,6 +83,7 @@ import com.santiifm.milou.data.local.entity.DownloadableFileEntity
 import com.santiifm.milou.data.local.entity.splitBars
 import com.santiifm.milou.data.model.DownloadItemModel
 import com.santiifm.milou.data.model.DownloadStatus
+import com.santiifm.milou.ui.input.GamepadShortcutHandler
 import com.santiifm.milou.ui.navigation.NavRoutes
 import com.santiifm.milou.util.FileSizeFormat
 import java.text.NumberFormat
@@ -102,6 +102,7 @@ fun BrowseScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val searchFocus = remember { FocusRequester() }
+    val filterButtonFocus = remember { FocusRequester() }
     var showFilters by rememberSaveable { mutableStateOf(false) }
     val labels = remember(state.consoles) { state.consoles.associate { it.id to it.label } }
 
@@ -110,21 +111,34 @@ fun BrowseScreen(
         navController.navigate(NavRoutes.Details.of(file.id))
     }
 
-    Row(
-        modifier = Modifier
-            .fillMaxSize()
-            .onPreviewKeyEvent { e ->
-                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (e.key) {
-                    Key.ButtonX -> { showFilters = !showFilters; true }
-                    Key.ButtonY -> { searchFocus.requestFocus(); keyboard?.show(); true }
-                    Key.ButtonL1 -> { viewModel.stepConsole(-1); true }
-                    Key.ButtonR1 -> { viewModel.stepConsole(1); true }
-                    Key.ButtonSelect -> { viewModel.cycleSort(); true }
-                    else -> false
-                }
+    // Shortcut buttons work wherever focus is (the activity routes them here while this screen shows).
+    GamepadShortcutHandler { code ->
+        when (code) {
+            AndroidKeyEvent.KEYCODE_BUTTON_X -> { showFilters = !showFilters; true }
+            AndroidKeyEvent.KEYCODE_BUTTON_Y -> {
+                try { searchFocus.requestFocus() } catch (_: Exception) {}
+                keyboard?.show()
+                true
             }
-    ) {
+            AndroidKeyEvent.KEYCODE_BUTTON_L1 -> { viewModel.stepConsole(-1); true }
+            AndroidKeyEvent.KEYCODE_BUTTON_R1 -> { viewModel.stepConsole(1); true }
+            AndroidKeyEvent.KEYCODE_BUTTON_SELECT -> { viewModel.cycleSort(); true }
+            else -> false
+        }
+    }
+    // B closes the filter panel before it leaves the screen.
+    BackHandler(enabled = showFilters) { showFilters = false }
+    // Focus back on the filter button when the panel closes, so the D-pad doesn't start over in the rail.
+    val inputMode = LocalInputModeManager.current.inputMode
+    var panelWasOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(showFilters) {
+        if (showFilters) panelWasOpen = true
+        else if (panelWasOpen && inputMode == InputMode.Keyboard) {
+            try { filterButtonFocus.requestFocus() } catch (_: Exception) {}
+        }
+    }
+
+    Row(modifier = Modifier.fillMaxSize()) {
         if (showFilters) {
             FilterPanel(
                 state = state,
@@ -166,7 +180,7 @@ fun BrowseScreen(
                     )
                 }
                 BadgedBox(badge = { if (state.spec.activeCount > 0) Badge { Text("${state.spec.activeCount}") } }) {
-                    IconButton(onClick = { showFilters = !showFilters }) {
+                    IconButton(onClick = { showFilters = !showFilters }, modifier = Modifier.focusRequester(filterButtonFocus)) {
                         Icon(painterResource(R.drawable.ic_filter), contentDescription = "Filters (X)")
                     }
                 }
@@ -328,18 +342,22 @@ private fun ResultsList(
     }
 }
 
-/** Focus handling shared by cards and rows: a visible frame, and focus back on the game last opened. */
+/**
+ * Focus handling shared by cards and rows: focus starts on the first game and comes back to the game last opened.
+ * Only with a D-pad/keyboard: in touch mode cards can't take focus, so the target waits until a key is pressed.
+ */
 @Composable
-private fun rememberCardFocus(id: Long, isFirst: Boolean): Pair<FocusRequester, Boolean> {
+private fun rememberCardFocus(id: Long, isFirst: Boolean): FocusRequester {
     val requester = remember { FocusRequester() }
-    val target = focusOnReturn
-    LaunchedEffect(id) {
-        if (id == target || (target == -1L && isFirst)) {
+    val inputMode = LocalInputModeManager.current.inputMode
+    LaunchedEffect(id, inputMode) {
+        val target = focusOnReturn
+        if (inputMode == InputMode.Keyboard && (id == target || (target == -1L && isFirst))) {
             focusOnReturn = 0L
             try { requester.requestFocus() } catch (_: Exception) {}
         }
     }
-    return requester to (id == target)
+    return requester
 }
 
 @Composable
@@ -352,7 +370,7 @@ private fun GameCard(
 ) {
     val file = row.file
     var focused by remember { mutableStateOf(false) }
-    val (requester, _) = rememberCardFocus(file.id, isFirst)
+    val requester = rememberCardFocus(file.id, isFirst)
     Surface(
         onClick = { open(file) },
         shape = RoundedCornerShape(10.dp),
@@ -390,7 +408,7 @@ private fun GameCard(
                     Text(
                         tags.joinToString(" · "),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.tertiary,
+                        color = MaterialTheme.colorScheme.secondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -410,7 +428,7 @@ private fun GameRow(
 ) {
     val file = row.file
     var focused by remember { mutableStateOf(false) }
-    val (requester, _) = rememberCardFocus(file.id, isFirst)
+    val requester = rememberCardFocus(file.id, isFirst)
     Surface(
         onClick = { open(file) },
         shape = RoundedCornerShape(8.dp),

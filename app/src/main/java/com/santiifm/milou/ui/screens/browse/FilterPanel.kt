@@ -18,12 +18,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.santiifm.milou.core.browse.LibraryState
@@ -64,6 +69,12 @@ fun FilterPanel(
     val spec = state.spec
     var allRegions by remember { mutableStateOf(false) }
     var allLanguages by remember { mutableStateOf(false) }
+    // Opened with the X button: put the D-pad focus in the panel.
+    val firstFocus = remember { FocusRequester() }
+    val inputMode = LocalInputModeManager.current.inputMode
+    LaunchedEffect(Unit) {
+        if (inputMode == InputMode.Keyboard) try { firstFocus.requestFocus() } catch (_: Exception) {}
+    }
 
     Surface(tonalElevation = 3.dp, modifier = modifier) {
         Column(
@@ -80,8 +91,13 @@ fun FilterPanel(
             Section("Library")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(LibraryState.ANY to "Any", LibraryState.NOT_IN_LIBRARY to "Not in library", LibraryState.IN_LIBRARY to "In library")
-                    .forEach { (value, label) ->
-                        FilterChip(selected = spec.library == value, onClick = { viewModel.setLibrary(value) }, label = { Text(label) })
+                    .forEachIndexed { i, (value, label) ->
+                        FilterChip(
+                            selected = spec.library == value,
+                            onClick = { viewModel.setLibrary(value) },
+                            label = { Text(label) },
+                            modifier = if (i == 0) Modifier.focusRequester(firstFocus) else Modifier,
+                        )
                     }
             }
 

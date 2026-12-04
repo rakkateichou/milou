@@ -42,6 +42,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,7 +79,11 @@ fun DetailsScreen(
 
     val download = downloads[file.fileName]
     val primaryFocus = remember { FocusRequester() }
-    LaunchedEffect(file.id) { try { primaryFocus.requestFocus() } catch (_: Exception) {} }
+    // With a D-pad, start on the main button (in touch mode buttons can't take focus: wait for a key press).
+    val inputMode = LocalInputModeManager.current.inputMode
+    LaunchedEffect(file.id, inputMode) {
+        if (inputMode == InputMode.Keyboard) try { primaryFocus.requestFocus() } catch (_: Exception) {}
+    }
     val label = state.platform?.shortName ?: state.consoleName
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
