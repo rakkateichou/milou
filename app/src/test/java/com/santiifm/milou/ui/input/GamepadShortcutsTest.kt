@@ -23,6 +23,28 @@ class GamepadShortcutsTest {
     }
 
     @Test
+    fun aTakenPressSwitchesToKeyboardModeOnce() {
+        // After a touch, X/L1/R1/Select must leave touch mode like a D-pad press, or nothing gets the focus.
+        val s = GamepadShortcuts()
+        var switches = 0
+        s.register({ it != KeyEvent.KEYCODE_BUTTON_R1 }) { switches++ }
+        s.onKey(down, KeyEvent.KEYCODE_BUTTON_X)
+        assertEquals(1, switches)
+        s.onKey(down, KeyEvent.KEYCODE_BUTTON_X, repeatCount = 1)
+        s.onKey(up, KeyEvent.KEYCODE_BUTTON_X)
+        assertEquals("not again for auto-repeat or the up", 1, switches)
+        s.onKey(down, KeyEvent.KEYCODE_BUTTON_R1)
+        s.onKey(down, KeyEvent.KEYCODE_DPAD_DOWN)
+        assertEquals("declined and non-shortcut keys don't count", 1, switches)
+        s.onKey(down, KeyEvent.KEYCODE_BUTTON_SELECT)
+        assertEquals(2, switches)
+        val other: (Int) -> Boolean = { true }
+        s.unregister(other) // a screen that already left: ours stays, with its switch
+        s.onKey(down, KeyEvent.KEYCODE_BUTTON_L1)
+        assertEquals(3, switches)
+    }
+
+    @Test
     fun otherKeysAndDeclinedButtonsPassThrough() {
         val s = GamepadShortcuts()
         s.register { it == KeyEvent.KEYCODE_BUTTON_L1 }

@@ -94,9 +94,6 @@ import com.santiifm.milou.ui.navigation.NavRoutes
 import com.santiifm.milou.util.FileSizeFormat
 import java.text.NumberFormat
 
-/** The id of the card to focus when the browse screen shows (the game last opened), so B lands back on it. */
-private var focusOnReturn: Long = -1L
-
 @Composable
 fun BrowseScreen(
     navController: NavController,
@@ -113,7 +110,7 @@ fun BrowseScreen(
     val labels = remember(state.consoles) { state.consoles.associate { it.id to it.label } }
 
     val openDetails: (DownloadableFileEntity) -> Unit = { file ->
-        focusOnReturn = file.id
+        BrowseFocus.returnTo(file.id)
         navController.navigate(NavRoutes.Details.of(file.id))
     }
 
@@ -134,7 +131,7 @@ fun BrowseScreen(
         if (state.grid) gridState.scrollToItem(0) else listState.scrollToItem(0)
         if (focusFirstPending) {
             focusFirstPending = false
-            focusOnReturn = -1L
+            BrowseFocus.focusFirst()
             firstFocusGen++
         }
     }
@@ -160,8 +157,10 @@ fun BrowseScreen(
     val inputMode = LocalInputModeManager.current.inputMode
     var panelWasOpen by remember { mutableStateOf(false) }
     LaunchedEffect(showFilters) {
-        if (showFilters) panelWasOpen = true
-        else if (panelWasOpen && inputMode == InputMode.Keyboard) {
+        if (showFilters) {
+            panelWasOpen = true
+            BrowseFocus.focusTakenElsewhere()
+        } else if (panelWasOpen && inputMode == InputMode.Keyboard) {
             try { filterButtonFocus.requestFocus() } catch (_: Exception) {}
         }
     }
@@ -384,9 +383,7 @@ private fun rememberCardFocus(id: Long, isFirst: Boolean, focusGen: Int): FocusR
     val requester = remember { FocusRequester() }
     val inputMode = LocalInputModeManager.current.inputMode
     LaunchedEffect(id, inputMode, focusGen) {
-        val target = focusOnReturn
-        if (inputMode == InputMode.Keyboard && (id == target || (target == -1L && isFirst))) {
-            focusOnReturn = 0L
+        if (inputMode == InputMode.Keyboard && BrowseFocus.claim(id, isFirst)) {
             try { requester.requestFocus() } catch (_: Exception) {}
         }
     }

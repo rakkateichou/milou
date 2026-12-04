@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -45,6 +46,7 @@ import androidx.navigation.navArgument
 import com.santiifm.milou.ui.components.MilouTopBar
 import com.santiifm.milou.ui.input.GamepadShortcuts
 import com.santiifm.milou.ui.input.LocalGamepadShortcuts
+import com.santiifm.milou.ui.input.focusRing
 import com.santiifm.milou.ui.navigation.NavRoutes
 import com.santiifm.milou.ui.screens.AppViewModel
 import com.santiifm.milou.ui.screens.browse.BrowseScreen
@@ -140,6 +142,7 @@ class MainActivity : ComponentActivity() {
                                             onClick = { go(navController, d.route) },
                                             icon = { NavIcon(d, activeDownloads) },
                                             label = { Text(d.label) },
+                                            modifier = Modifier.focusRing(RoundedCornerShape(16.dp)),
                                         )
                                     }
                                 }
