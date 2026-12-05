@@ -1,0 +1,201 @@
+package com.santiifm.milou.store.catalog
+
+import android.content.Context
+import androidx.room.Room
+import com.santiifm.milou.data.local.MilouDatabase
+import com.santiifm.milou.data.local.entity.ConsoleEntity
+import com.santiifm.milou.store.catalog.CatalogFixtures.FF7
+import com.santiifm.milou.store.catalog.CatalogFixtures.FF7_USA_SIZE
+import com.santiifm.milou.store.catalog.CatalogFixtures.GAME
+import com.santiifm.milou.store.catalog.CatalogFixtures.GB
+import com.santiifm.milou.store.catalog.CatalogFixtures.MISC
+import com.santiifm.milou.store.catalog.CatalogFixtures.PSX
+import com.santiifm.milou.store.catalog.CatalogFixtures.RA
+import com.santiifm.milou.store.catalog.CatalogFixtures.ROMPACKS
+import com.santiifm.milou.store.catalog.CatalogFixtures.entity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/** [StoreGamesBuilder] on an in-memory database with catalog rows as the scrapers write them. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class StoreGamesBuilderTest {
+    private val context: Context = RuntimeEnvironment.getApplication()
+    private lateinit var db: MilouDatabase
+    private lateinit var builder: StoreGamesBuilder
+
+    @Before
+    fun setUp(): Unit = runBlocking {
+        db = Room.inMemoryDatabaseBuilder(context, MilouDatabase::class.java).build()
+        builder = StoreGamesBuilder(db.storeGamesDao())
+        db.consoleDao().insertConsoles(
+            listOf(console(PSX, "Playstation"), console(GB, "Gameboy"), console(ROMPACKS, "Proper Romsets"))
+        )
+        insert(FF7.map { (name, size, source) -> entity(PSX, name, size, source) })
+        insert(
+            listOf(
+                entity(PSX, "Final Fantasy VIII (USA) (Disc 1).7z", 495_599_478),
+                entity(PSX, "Final Fantasy VIII (USA) (Disc 2).7z", 421_639_925),
+                entity(GB, "Adventure Island (USA, Europe).zip", 76_172, GAME),
+                entity(GB, "Adventure Island (USA, Europe).zip", 76_172, RA),
+                entity(GB, "Wario Land (USA).zip", 300_000),
+                entity(GB, "Wario Land (USA) (Demo).zip", 100_000),
+                entity(GB, "Wario Land (Europe) (Beta).zip", 200_000),
+                entity(GB, "[BIOS] Nintendo Game Boy Boot ROM (World) (Rev 1).zip", 256),
+                entity(ROMPACKS, "Proper Romsets Pack (Nintendo).zip", 5_000_000, MISC),
+            )
+        )
+    }
+
+    @After
+    fun tearDown() = db.close()
+
+    @Test
+    fun `one row per game, with the default version and every disc summed`() = runBlocking {
+        assertEquals(listOf(GB, PSX, ROMPACKS).sorted(), builder.rebuildStale().sorted())
+
+        val ff7 = game(PSX, "final fantasy vii")!!
+        assertEquals("Final Fantasy VII", ff7.title)
+        assertEquals("Final Fantasy VII", ff7.displayTitle)
+        assertEquals("|USA|", ff7.defaultRegions)
+        assertEquals(FF7_USA_SIZE, ff7.defaultSize)
+        assertEquals(fileId(PSX, "Final Fantasy VII (USA) (Disc 1).7z"), ff7.defaultFileId)
+        assertEquals(1, ff7.versionCount)
+        assertEquals(FF7.size, ff7.fileCount)
+        assertEquals(7, ff7.otherCount)
+        assertTrue(ff7.hasAchievements)
+        assertFalse(game(PSX, "final fantasy viii")!!.hasAchievements)
+
+        val island = game(GB, "adventure island")!!
+        assertEquals(1, island.versionCount)
+        assertEquals(2, island.fileCount)
+        assertTrue(island.hasAchievements)
+        assertEquals(2, game(GB, "wario land")!!.otherCount)
+
+        assertEquals("a BIOS is no game", listOf("adventure island", "wario land"), titleKeys(GB))
+        assertEquals("a rom pack is no game", emptyList<String>(), titleKeys(ROMPACKS))
+
+        // Every file's name, and every version's name without its discs (a game folder or playlist is named so).
+        val keys = keys(PSX, "final fantasy vii")
+        assertTrue("final fantasy vii (usa)" in keys)
+        assertTrue("final fantasy vii (usa) (disc 2)" in keys)
+        assertTrue("final fantasy vii (t) (disc 1)" in keys)
+        assertTrue("final fantasy vii (usa) (spirit bug fix)" in keys)
+    }
+
+    @Test
+    fun `only consoles whose catalog changed are built again`() = runBlocking {
+        builder.rebuildStale()
+        assertEquals("nothing changed", emptyList<String>(), builder.rebuildStale())
+
+        insert(listOf(entity(GB, "Tetris (World) (Rev 1).zip", 50_000)))
+        assertEquals(listOf(GB), builder.rebuildStale())
+        assertEquals(listOf("adventure island", "tetris", "wario land"), titleKeys(GB))
+
+        // A refresh in Sources: the console's files are deleted and scraped again, all within one rescan, and the
+        // source has as many files as before (one game gone, one new): new ids, same count.
+        val before = db.downloadableFileDao().getFilesCount()
+        db.downloadableFileDao().deleteFilesByConsoleId(GB)
+        insert(listOf(entity(GB, "Alleyway (World).zip", 20_000)))
+        insert(listOf(entity(GB, "Wario Land (USA).zip", 300_000)))
+        insert(listOf(entity(GB, "Adventure Island (USA, Europe).zip", 76_172)))
+        insert(listOf(entity(GB, "Wario Land (USA) (Demo).zip", 100_000)))
+        insert(listOf(entity(GB, "Wario Land (Europe) (Beta).zip", 200_000)))
+        insert(listOf(entity(GB, "[BIOS] Nintendo Game Boy Boot ROM (World) (Rev 1).zip", 256)))
+        insert(listOf(entity(GB, "Adventure Island (USA, Europe).zip", 76_172, RA)))
+        assertEquals(before, db.downloadableFileDao().getFilesCount())
+        assertEquals(listOf(GB), builder.rebuildStale())
+        assertEquals(listOf("adventure island", "alleyway", "wario land"), titleKeys(GB))
+
+        // A console emptied in Sources has no games.
+        db.downloadableFileDao().deleteFilesByConsoleId(GB)
+        assertEquals(listOf(GB), builder.rebuildStale())
+        assertEquals(emptyList<String>(), titleKeys(GB))
+    }
+
+    @Test
+    fun `new grouping rules build every console again`() = runBlocking {
+        builder.rebuildStale()
+        db.openHelper.writableDatabase.execSQL("UPDATE store_builds SET rules = ${StoreGamesBuilder.RULES - 1}")
+
+        assertEquals(listOf(GB, PSX, ROMPACKS).sorted(), builder.rebuildStale().sorted())
+    }
+
+    @Test
+    fun `a deleted console takes its games with it`() = runBlocking {
+        builder.rebuildStale()
+        db.consoleDao().deleteConsoleById(GB)
+
+        assertEquals(emptyList<String>(), titleKeys(GB))
+        assertEquals(0, count("SELECT COUNT(*) FROM store_game_keys WHERE consoleId = '$GB'"))
+        assertEquals(0, count("SELECT COUNT(*) FROM store_builds WHERE consoleId = '$GB'"))
+        assertEquals(emptyList<String>(), builder.rebuildStale())
+    }
+
+    @Test
+    fun `one console can be built on its own`() = runBlocking {
+        assertTrue(builder.rebuild(GB))
+
+        assertEquals(listOf("adventure island", "wario land"), titleKeys(GB))
+        assertEquals(emptyList<String>(), titleKeys(PSX))
+        assertEquals(listOf(PSX, ROMPACKS).sorted(), builder.rebuildStale().sorted())
+    }
+
+    @Test
+    fun `a rescan that ends builds what it changed`() = runBlocking {
+        builder.rebuildStale()
+        val lastRescan = MutableStateFlow(1_000L)
+        val watcher = launch(Dispatchers.Default) { builder.watchRescans(lastRescan) }
+        try {
+            insert(listOf(entity(GB, "Tetris (World) (Rev 1).zip", 50_000)))
+            delay(200)
+            assertNull("nothing happens until a rescan ends", game(GB, "tetris"))
+
+            lastRescan.value = 2_000L // RescanStateHolder.setRescanning(false)
+            withTimeout(10_000) { while (game(GB, "tetris") == null) delay(20) }
+        } finally {
+            watcher.cancel()
+        }
+    }
+
+    private suspend fun insert(files: List<com.santiifm.milou.data.local.entity.DownloadableFileEntity>) =
+        db.downloadableFileDao().insertAll(files)
+
+    private fun console(id: String, name: String) = ConsoleEntity(id, name, id.substringBefore('_'), "[]")
+
+    private fun game(consoleId: String, titleKey: String): StoreGameEntity? = runBlocking {
+        db.storeGamesDao().games(consoleId, listOf(titleKey)).firstOrNull()?.game
+    }
+
+    private fun titleKeys(consoleId: String): List<String> = runBlocking {
+        db.storeGamesDao().consolePage(consoleId, 0, 100).map { it.game.titleKey }
+    }
+
+    private fun keys(consoleId: String, titleKey: String): Set<String> =
+        db.openHelper.readableDatabase
+            .query("SELECT nameKey FROM store_game_keys WHERE consoleId = ? AND titleKey = ?", arrayOf(consoleId, titleKey))
+            .use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
+
+    private fun fileId(consoleId: String, fileName: String): Long =
+        db.openHelper.readableDatabase
+            .query("SELECT id FROM downloadable_files WHERE consoleId = ? AND fileName = ? AND contentType = 'GAME'", arrayOf(consoleId, fileName))
+            .use { c -> c.moveToFirst(); c.getLong(0) }
+
+    private fun count(sql: String): Int =
+        db.openHelper.readableDatabase.query(sql).use { c -> c.moveToFirst(); c.getInt(0) }
+}

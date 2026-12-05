@@ -14,6 +14,7 @@ import com.santiifm.milou.data.model.Console
 import com.santiifm.milou.data.model.Manufacturer
 import com.santiifm.milou.data.service.DatabaseScrapingService
 import com.santiifm.milou.data.state.RescanStateHolder
+import com.santiifm.milou.store.catalog.StoreGamesBuilder
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -38,7 +39,8 @@ fun interface ConsoleScraper {
  *
  * - [seed] adds the bundled consoles the database has never had, with IGNORE inserts. Never REPLACE: replacing a
  *   console deletes its row first, and the catalog's foreign key (ON DELETE CASCADE) deletes every catalog file of it.
- * - [scrapeUnfinished] scrapes the consoles whose scrape hasn't finished, on IO, showing the rescan progress.
+ * - [scrapeUnfinished] scrapes the consoles whose scrape hasn't finished, on IO, showing the rescan progress, and
+ *   builds each console's store games ([StoreGamesBuilder]) once its scrape is done.
  *
  * Which consoles it has added and whose scrape has finished is kept in a small preferences file of its own (the
  * [ScrapeLedger]), so a console the owner deleted in Sources stays deleted. A bundled console it hasn't seen before
@@ -55,6 +57,8 @@ class CatalogBootstrap internal constructor(
     private val rescan: RescanStateHolder,
     private val ledger: ScrapeLedger,
     private val bundled: () -> BundledCatalog,
+    /** Runs after each console's scrape: builds its store games. */
+    private val afterScrape: suspend (consoleId: String) -> Unit = {},
 ) {
     @Inject constructor(
         @ApplicationContext context: Context,
@@ -64,12 +68,14 @@ class CatalogBootstrap internal constructor(
         fileDao: DownloadableFileDao,
         scraping: DatabaseScrapingService,
         rescan: RescanStateHolder,
+        storeGames: StoreGamesBuilder,
     ) : this(
         consoleDao, manufacturerDao, browseDao, fileDao,
         ConsoleScraper { console, onError -> scraping.scrapeManufacturer(console.asManufacturer(), onError) },
         rescan,
         ScrapeLedger(context.getSharedPreferences(ScrapeLedger.FILE, Context.MODE_PRIVATE)),
         { BundledConsoles.read(context.assets) },
+        { consoleId -> storeGames.rebuild(consoleId) },
     )
 
     private val mutex = Mutex()
@@ -133,6 +139,7 @@ class CatalogBootstrap internal constructor(
                     currentCoroutineContext().ensureActive() // cancelled mid-scrape: not finished
                     val files = fileCount(console.id)
                     if (!failed || files > 0) ledger.finish(console.id)
+                    afterScrape(console.id) // its store games, as soon as its catalog is in
                     Log.i(TAG, "Scraped ${console.id}: $files files${if (failed) ", with errors" else ""}")
                 }
             } finally {

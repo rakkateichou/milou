@@ -20,7 +20,26 @@ object ForkMigrations {
             MilouDatabase.MIGRATION_2_3,
             MilouDatabase.MIGRATION_3_4,
             DownloadQueueKey.MIGRATION_4_5,
+            MIGRATION_5_6,
         )
+
+    /**
+     * Version 6, the store's games (`store/catalog`): one row per title and console, the keys that tie a game to its
+     * files and to the library, and what each console's games were built from. The tables start empty; the first
+     * start after the migration builds them from the catalog (`StoreGamesBuilder.rebuildStale`). Nothing else changes.
+     */
+    val STORE_GAMES_SQL = listOf(
+        "CREATE TABLE IF NOT EXISTS `store_games` (`consoleId` TEXT NOT NULL, `titleKey` TEXT NOT NULL, `title` TEXT NOT NULL, `displayTitle` TEXT NOT NULL, `defaultFileId` INTEGER NOT NULL, `defaultRegions` TEXT NOT NULL, `defaultSize` INTEGER NOT NULL, `regionRank` INTEGER NOT NULL, `versionCount` INTEGER NOT NULL, `fileCount` INTEGER NOT NULL, `otherCount` INTEGER NOT NULL, `hasAchievements` INTEGER NOT NULL, PRIMARY KEY(`consoleId`, `titleKey`), FOREIGN KEY(`consoleId`) REFERENCES `consoles`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "CREATE TABLE IF NOT EXISTS `store_game_keys` (`consoleId` TEXT NOT NULL, `nameKey` TEXT NOT NULL, `titleKey` TEXT NOT NULL, PRIMARY KEY(`consoleId`, `nameKey`), FOREIGN KEY(`consoleId`) REFERENCES `consoles`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "CREATE INDEX IF NOT EXISTS `index_store_game_keys_consoleId_titleKey` ON `store_game_keys` (`consoleId`, `titleKey`)",
+        "CREATE TABLE IF NOT EXISTS `store_builds` (`consoleId` TEXT NOT NULL, `fileCount` INTEGER NOT NULL, `maxFileId` INTEGER NOT NULL, `rules` INTEGER NOT NULL, `builtAt` INTEGER NOT NULL, PRIMARY KEY(`consoleId`), FOREIGN KEY(`consoleId`) REFERENCES `consoles`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+    )
+
+    val MIGRATION_5_6 = object : Migration(5, 6) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            STORE_GAMES_SQL.forEach { db.execSQL(it) }
+        }
+    }
 }
 
 /**

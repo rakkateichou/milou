@@ -21,13 +21,18 @@ import com.santiifm.milou.data.local.entity.QueueEntity
 import com.santiifm.milou.data.local.entity.joinBars
 import com.santiifm.milou.data.local.entity.leafNameOf
 import com.santiifm.milou.data.local.queries.DownloadableFileFts
+import com.santiifm.milou.store.catalog.StoreBuildEntity
+import com.santiifm.milou.store.catalog.StoreGameEntity
+import com.santiifm.milou.store.catalog.StoreGameKeyEntity
+import com.santiifm.milou.store.catalog.StoreGamesDao
 
 @Database(
     entities = [
         ManufacturerEntity::class, ConsoleEntity::class, DownloadableFileEntity::class, FileTagEntity::class,
         DownloadableFileFts::class, LibraryEntryEntity::class, InstallEntity::class, QueueEntity::class,
+        StoreGameEntity::class, StoreGameKeyEntity::class, StoreBuildEntity::class, // Milou r: v6, the store's games
     ],
-    version = 5,
+    version = 6,
     exportSchema = true
 )
 abstract class MilouDatabase : RoomDatabase() {
@@ -36,6 +41,7 @@ abstract class MilouDatabase : RoomDatabase() {
     abstract fun manufacturerDao(): ManufacturerDao
     abstract fun browseDao(): BrowseDao
     abstract fun libraryDao(): LibraryDao
+    abstract fun storeGamesDao(): StoreGamesDao // Milou r
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {

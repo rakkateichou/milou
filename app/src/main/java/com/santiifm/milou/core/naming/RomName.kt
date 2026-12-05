@@ -190,8 +190,11 @@ object RomName {
 
     /** The base name with any (Disc N) group removed: what the discs of one game have in common. */
     fun multiDiscBaseName(baseName: String): String =
-        baseName.replace(Regex("""\s*\((?:Disc|Disk|CD)\s*(?:[0-9]+|[A-Z])(?:\s+of\s+\d+)?\)""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\s+"""), " ").trim()
+        baseName.replace(DISC_GROUP, "").replace(WHITESPACE, " ").trim()
+
+    // Compiled once: the store builds a key for each of the catalog's 60k files (Milou r).
+    private val DISC_GROUP = Regex("""\s*\((?:Disc|Disk|CD)\s*(?:[0-9]+|[A-Z])(?:\s+of\s+\d+)?\)""", RegexOption.IGNORE_CASE)
+    private val WHITESPACE = Regex("""\s+""")
 
     private fun discNumber(token: String): Int =
         token.toIntOrNull() ?: (token.uppercase().first() - 'A' + 1)

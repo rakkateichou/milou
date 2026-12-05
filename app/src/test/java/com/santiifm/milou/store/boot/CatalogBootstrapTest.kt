@@ -9,6 +9,8 @@ import com.santiifm.milou.data.local.entity.FileTagEntity
 import com.santiifm.milou.data.local.entity.ManufacturerEntity
 import com.santiifm.milou.data.service.DefaultSourcesLoader
 import com.santiifm.milou.data.state.RescanStateHolder
+import com.santiifm.milou.store.catalog.CatalogFixtures.entity
+import com.santiifm.milou.store.catalog.StoreGamesBuilder
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -185,15 +187,45 @@ class CatalogBootstrapTest {
         }
     }
 
+    @Test
+    fun `each console's store games are built as soon as its scrape is done`() = runBlocking {
+        val gamesWhenScraped = LinkedHashMap<String, List<String>>()
+        val scraper = ConsoleScraper { console, _ ->
+            gamesWhenScraped[console.id] = storeGames()
+            db.downloadableFileDao().insertAll(
+                listOf(entity(console.id, "Tetris (World).zip", 40_000), entity(console.id, "Tetris (Japan).zip", 40_000))
+            )
+        }
+        val builder = StoreGamesBuilder(db.storeGamesDao())
+
+        runBootstrap(bootstrap(scraper = scraper, afterScrape = { builder.rebuild(it) }))
+
+        assertEquals(
+            "Game Boy's games were in before Game Boy Color's scrape started",
+            mapOf(GB.id to emptyList(), GBC.id to listOf("${GB.id}/tetris")),
+            gamesWhenScraped,
+        )
+        assertEquals(listOf("${GB.id}/tetris", "${GBC.id}/tetris"), storeGames())
+    }
+
+    private fun storeGames(): List<String> =
+        db.openHelper.readableDatabase.query("SELECT consoleId, titleKey FROM store_games ORDER BY consoleId, titleKey")
+            .use { c -> buildList { while (c.moveToNext()) add(c.getString(0) + "/" + c.getString(1)) } }
+
     private suspend fun runBootstrap(bootstrap: CatalogBootstrap) {
         bootstrap.seed()
         bootstrap.scrapeUnfinished()
     }
 
-    private fun bootstrap(fork: String = "{}", scraper: ConsoleScraper = recorder()) = CatalogBootstrap(
+    private fun bootstrap(
+        fork: String = "{}",
+        scraper: ConsoleScraper = recorder(),
+        afterScrape: suspend (String) -> Unit = {},
+    ) = CatalogBootstrap(
         db.consoleDao(), db.manufacturerDao(), db.browseDao(), db.downloadableFileDao(), scraper, rescan,
         ScrapeLedger(prefs()),
         { BundledConsoles.merge(BundledConsoles.parse(NINTENDO_LIST), BundledConsoles.parse(fork)) },
+        afterScrape,
     )
 
     /** Scrapes two files into every console it is given. */

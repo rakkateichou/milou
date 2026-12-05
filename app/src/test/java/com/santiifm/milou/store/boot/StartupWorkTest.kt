@@ -2,6 +2,7 @@ package com.santiifm.milou.store.boot
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -32,6 +33,22 @@ class StartupWorkTest {
         work.start() // a second activity
 
         assertTrue(work.hasStarted)
+        assertEquals(listOf("seed", "scan"), ran)
+    }
+
+    @Test
+    fun `watchers start next to the steps and never hold them up`() {
+        var watching = false
+        val watcher = StartupWork.Step("store games after rescans") {
+            watching = true
+            awaitCancellation()
+        }
+        val work = StartupWork(CoroutineScope(Dispatchers.Unconfined), listOf(step("seed"), step("scan")), listOf(watcher))
+
+        work.start()
+        work.start()
+
+        assertTrue(watching)
         assertEquals(listOf("seed", "scan"), ran)
     }
 

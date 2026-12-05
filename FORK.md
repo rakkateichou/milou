@@ -88,8 +88,17 @@ applied by one line at the end of `app/build.gradle.kts`.
   with IGNORE inserts, never REPLACE: replacing a console deletes its row, and the catalog's foreign key cascades to
   every file of it. A console deleted in Sources stays deleted. Which consoles were added and whose scrape finished
   is kept in the `milou_r_catalog` preferences; on an existing database, a console with catalog files counts as
-  finished. The start-up work (add consoles, library scan, download queue, scrape) runs once per process
+  finished. The start-up work (add consoles, library scan, download queue, store games, scrape) runs once per process
   (`store/boot/StartupWork.kt`), whichever activity starts first.
+- **The store's games** (`store/catalog/`, for the Retro Store; no screen uses them yet). One row per title and
+  console (`store_games`) instead of one per file: `VersionGrouper` makes a game's versions from its files (discs
+  summed, so FF7 USA is 3 discs and 1.38 GB; a RetroAchievements file with the same name as a GAME file is that version,
+  marked as having achievements; demos, betas, hacks, translations, BIOS and subsets go behind "+N other files"; USA
+  first). `GameCatalog` reads them: shelves, console pages, search grouped by game ("zel oca" is one result), a game's
+  versions, and the library's games and the files in it that aren't catalog games. `StoreGamesBuilder` builds a
+  console's games after its start-up scrape, after every rescan or refresh in Sources, and at start for any console
+  whose catalog changed since (`store_builds` keeps each console's file count, highest file id and grouping rules
+  version). The Thor's catalog (60,740 files) makes about 28.5k games.
 - Box art comes from [libretro-thumbnails](https://github.com/libretro-thumbnails) (no account or key), matched
   against each system's repo index, cached on the device. BIOS and firmware entries keep the plain console tile
   (libretro gives every SNES enhancement chip the same placeholder box).
@@ -117,9 +126,12 @@ it finds them and asks.
 
 ### Database
 
-Room version 5. The 2→3 migration parses every catalog row (title, regions, languages, flags, disc) and rebuilds the
+Room version 6. The 2→3 migration parses every catalog row (title, regions, languages, flags, disc) and rebuilds the
 FTS index, so the original app's database carries over. 4→5 keys the download queue by console, file name and source
 (`DownloadQueueKey`): a saved entry gets the source of the catalog file it stands for, GAME when the file has twins.
+5→6 adds the store's tables (`store_games`, `store_game_keys`, `store_builds`) empty; the first start after it builds
+them (`Migration5To6Test`, through the whole chain from the owner's v4 database). Bump `StoreGamesBuilder.RULES` when
+`VersionGrouper` changes, and every console is built again.
 
 Room exports each version's schema to `app/schemas/`. The migrations are listed in `data/local/ForkSchema.kt`.
 `MigrationHarnessTest` runs them on a database made from the exported v4 schema and on the schema of the Thor's real
