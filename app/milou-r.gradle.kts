@@ -29,6 +29,13 @@ extensions.getByName("android").withGroovyBuilder {
             getProperty("assets").withGroovyBuilder { "srcDir"("schemas") }
         }
     }
+    // The fork's own JNI (app/src/main/cpp): libstore3d, which gives back the native windows of the 3D screens'
+    // SwapChains that Filament 1.75.1 keeps (store/stage3d/WindowSwapChain.kt). Pinned to an NDK that is installed, so
+    // the build downloads none.
+    setProperty("ndkVersion", "27.3.13750724")
+    "externalNativeBuild" {
+        "cmake" { setProperty("path", file("src/main/cpp/CMakeLists.txt")) }
+    }
 }
 
 // Room writes each version's schema to schemas/<database class>/<version>.json when it compiles; the migration tests

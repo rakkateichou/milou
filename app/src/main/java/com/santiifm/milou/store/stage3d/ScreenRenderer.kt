@@ -48,7 +48,14 @@ class ScreenRenderer(
     private val colorGrading = ColorGrading.Builder().toneMapper(ToneMapper.Filmic()).build(engine)
     private val uiHelper = UiHelper(UiHelper.ContextErrorPolicy.DONT_CHECK)
     private val displayHelper = DisplayHelper(target.context)
-    private var swapChain: SwapChain? = null
+    // Not engine.createSwapChain(surface): Filament 1.75.1 would keep the surface's window, and a fence fd with it.
+    private val swapChains = WindowSwapChain<Surface, SwapChain>(
+        acquire = NativeWindows::acquire,
+        create = { engine.createSwapChainFromNativeSurface(NativeWindows.nativeSurface(it), uiHelper.swapChainFlags) },
+        destroy = engine::destroySwapChain,
+        flush = engine::flushAndWait, // the surface goes away when the callback returns
+        release = NativeWindows::release,
+    )
     private val animated = ArrayList<Animated>()
     private var destroyed = false
 
@@ -78,19 +85,14 @@ class ScreenRenderer(
         }
         uiHelper.renderCallback = object : UiHelper.RendererCallback {
             override fun onNativeWindowChanged(surface: Surface) {
-                swapChain?.let { engine.destroySwapChain(it) }
-                swapChain = engine.createSwapChain(surface, uiHelper.swapChainFlags)
+                swapChains.attach(surface)
                 target.display?.let { displayHelper.attach(renderer, it) }
                 clock.invalidate(this@ScreenRenderer)
             }
 
             override fun onDetachedFromSurface() {
                 displayHelper.detach()
-                swapChain?.let {
-                    engine.destroySwapChain(it)
-                    engine.flushAndWait() // the surface goes away when this returns
-                    swapChain = null
-                }
+                swapChains.detach()
             }
 
             override fun onResized(width: Int, height: Int) {
@@ -144,7 +146,7 @@ class ScreenRenderer(
     }
 
     override fun draw(frameTimeNanos: Long): Boolean {
-        val sc = swapChain ?: return true
+        val sc = swapChains.current ?: return true
         if (!uiHelper.isReadyToRender) return true
         // beginFrame() is false while the GPU is behind: skipped, and the clock tries again next vsync.
         if (!renderer.beginFrame(sc, frameTimeNanos)) return false
@@ -161,8 +163,7 @@ class ScreenRenderer(
         animated.clear()
         uiHelper.detach()
         displayHelper.detach()
-        swapChain?.let { engine.destroySwapChain(it); engine.flushAndWait() }
-        swapChain = null
+        swapChains.detach()
         engine.destroyRenderer(renderer)
         engine.destroyView(view)
         engine.destroyScene(scene)

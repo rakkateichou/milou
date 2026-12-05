@@ -140,7 +140,10 @@ it finds them and asks.
 meshes on one shared Engine, with a CSS-stage camera (1 world unit = 1 dp at the stage plane, so the mockup's layout
 holds), frames only while something moves, and the box art, spines, backs and labels drawn with Canvas into a shared
 texture pool. Filament 1.75.1 is pinned in `app/milou-r.gradle.kts`; its native libraries add about 17 MB to the APK
-(6 MB on arm64), unused by the app until the store uses the kit.
+(6 MB on arm64), unused by the app until the store uses the kit. 1.75.1 never gives back the native window it takes
+from a Surface for a SwapChain (fixed in 1.81.0, which needs compileSdk 37), which left a fence fd open for every
+screen closed. So the screens hold that window themselves (`store/stage3d/WindowSwapChain.kt`) through the fork's own
+small JNI library, `app/src/main/cpp` (libstore3d, built with the installed NDK 27.3.13750724 and CMake 3.22.1).
 
 The cases (`store/stage3d/kit/`): jewel cases with a CD (PS1, Dreamcast's GD-ROM, Sega CD), keep cases with a disc
 (PS2, GameCube's mini disc, generic), the PSP case with its UMD (the disc turns behind the back window), DS and 3DS
