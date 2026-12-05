@@ -75,7 +75,7 @@ class Migration5To6Test {
         try {
             assertEquals(listOf(PSX), StoreGamesBuilder(db.storeGamesDao()).rebuildStale())
 
-            val ff7 = GameCatalog(db.storeGamesDao(), db.consoleDao()).game(GameKey(PSX, "final fantasy vii"))!!
+            val ff7 = GameCatalog(db.storeGamesDao()).game(GameKey(PSX, "final fantasy vii"))!!
             assertEquals(1_381_268_178L, ff7.defaultSize)
             assertEquals(1, ff7.versionCount)
             assertTrue("the RetroAchievements set has the same version", ff7.hasAchievements)

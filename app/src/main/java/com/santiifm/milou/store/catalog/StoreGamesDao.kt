@@ -5,7 +5,6 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
-import com.santiifm.milou.data.local.dao.ConsoleCount
 import com.santiifm.milou.store.model.CatalogFile
 import com.santiifm.milou.store.model.GameKey
 
@@ -47,7 +46,7 @@ interface StoreGamesDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun putBuild(build: StoreBuildEntity)
 
-    /** A console's games, keys and build record, all at once. */
+    /** A console's games, keys and build record, all at once; the record counts the games. */
     @Transaction
     suspend fun replaceConsole(
         consoleId: String, games: List<StoreGameEntity>, keys: List<StoreGameKeyEntity>, build: StoreBuildEntity,
@@ -56,13 +55,17 @@ interface StoreGamesDao {
         deleteKeys(consoleId)
         if (games.isNotEmpty()) insertGames(games)
         if (keys.isNotEmpty()) insertKeys(keys)
-        putBuild(build)
+        putBuild(build.copy(gameCount = games.size))
     }
 
     // The store's queries
 
-    @Query("SELECT consoleId, COUNT(*) AS count FROM store_games GROUP BY consoleId")
-    suspend fun gameCounts(): List<ConsoleCount>
+    /**
+     * The consoles that have store games, by name, and how many: counted when each was built, as counting the rows
+     * meant reading all 28,000 of them for every Store tab.
+     */
+    @Query(CONSOLES_WITH_GAMES)
+    suspend fun consolesWithGames(): List<ConsoleGames>
 
     /** A console's games by title, A to Z (No-Intro order: "Legend of Zelda, The" under L). */
     @Query("SELECT g.*, $OWNED AS owned FROM store_games g WHERE g.consoleId = :consoleId ORDER BY g.titleKey LIMIT :limit OFFSET :offset")
@@ -157,6 +160,9 @@ interface StoreGamesDao {
         const val ACHIEVEMENT_SHELVES = "SELECT g.consoleId, g.titleKey FROM store_builds b CROSS JOIN store_games g ON g.rowid IN " +
             "(SELECT s.rowid FROM store_games s WHERE s.consoleId = b.consoleId AND s.hasAchievements = 1 " +
             "ORDER BY s.regionGroup, s.titleKey LIMIT :limit) ORDER BY g.consoleId, $SHELF_ORDER"
+
+        const val CONSOLES_WITH_GAMES = "SELECT c.id, c.name, b.gameCount FROM store_builds b " +
+            "JOIN consoles c ON c.id = b.consoleId WHERE b.gameCount > 0 ORDER BY c.name"
 
         const val GAMES = "SELECT g.*, $OWNED AS owned FROM store_games g WHERE g.consoleId IN (:consoleIds) AND g.titleKey IN (:titleKeys)"
     }

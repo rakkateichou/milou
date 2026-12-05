@@ -34,7 +34,7 @@ object ForkMigrations {
         "CREATE INDEX IF NOT EXISTS `index_store_games_consoleId_hasAchievements_regionGroup_titleKey` ON `store_games` (`consoleId`, `hasAchievements`, `regionGroup`, `titleKey`)",
         "CREATE TABLE IF NOT EXISTS `store_game_keys` (`consoleId` TEXT NOT NULL, `nameKey` TEXT NOT NULL, `titleKey` TEXT NOT NULL, PRIMARY KEY(`consoleId`, `nameKey`), FOREIGN KEY(`consoleId`) REFERENCES `consoles`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "CREATE INDEX IF NOT EXISTS `index_store_game_keys_consoleId_titleKey` ON `store_game_keys` (`consoleId`, `titleKey`)",
-        "CREATE TABLE IF NOT EXISTS `store_builds` (`consoleId` TEXT NOT NULL, `fileCount` INTEGER NOT NULL, `maxFileId` INTEGER NOT NULL, `rules` INTEGER NOT NULL, `builtAt` INTEGER NOT NULL, PRIMARY KEY(`consoleId`), FOREIGN KEY(`consoleId`) REFERENCES `consoles`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "CREATE TABLE IF NOT EXISTS `store_builds` (`consoleId` TEXT NOT NULL, `fileCount` INTEGER NOT NULL, `maxFileId` INTEGER NOT NULL, `rules` INTEGER NOT NULL, `builtAt` INTEGER NOT NULL, `gameCount` INTEGER NOT NULL, PRIMARY KEY(`consoleId`), FOREIGN KEY(`consoleId`) REFERENCES `consoles`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
     )
 
     val MIGRATION_5_6 = object : Migration(5, 6) {

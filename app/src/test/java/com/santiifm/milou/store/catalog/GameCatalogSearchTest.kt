@@ -30,7 +30,7 @@ class GameCatalogSearchTest {
     @Before
     fun setUp(): Unit = runBlocking {
         db = Room.inMemoryDatabaseBuilder(context, MilouDatabase::class.java).build()
-        catalog = GameCatalog(db.storeGamesDao(), db.consoleDao())
+        catalog = GameCatalog(db.storeGamesDao())
         db.consoleDao().insertConsoles(listOf(console(N64, "Nintendo 64"), console(GB, "Gameboy")))
         db.downloadableFileDao().insertAll(
             listOf(

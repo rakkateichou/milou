@@ -74,6 +74,12 @@ class CatalogQueryPlanTest {
     }
 
     @Test
+    fun `the consoles' game counts are read from their builds, not counted`() {
+        val plan = plan(StoreGamesDao.CONSOLES_WITH_GAMES)
+        assertTrue("$plan", plan.none { it.contains("store_games") || it.contains("store_game_keys") })
+    }
+
+    @Test
     fun `a list of games of several consoles is looked up by key`() {
         val sql = StoreGamesDao.GAMES.replace(":consoleIds", "?, ?").replace(":titleKeys", "?, ?, ?")
         val plan = plan(sql, GB, "sony_playstation", "wario land", "alleyway", "final fantasy vii")

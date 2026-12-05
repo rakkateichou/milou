@@ -95,7 +95,12 @@ data class StoreBuildEntity(
     /** [StoreGamesBuilder.RULES] when built: new grouping rules rebuild every console. */
     val rules: Int,
     val builtAt: Long,
+    /** How many store games the build wrote: [StoreGamesDao.replaceConsole] sets it with the games. */
+    val gameCount: Int = 0,
 )
+
+/** A console that has store games: its catalog name and how many games. */
+data class ConsoleGames(val id: String, val name: String, val gameCount: Int)
 
 /** A console's catalog files at a glance: how many and the highest id. */
 data class ConsoleFiles(

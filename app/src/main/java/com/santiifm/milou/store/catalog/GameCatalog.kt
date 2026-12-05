@@ -4,7 +4,6 @@ import android.os.SystemClock
 import android.util.Log
 import com.santiifm.milou.core.browse.BrowseQuery
 import com.santiifm.milou.core.platform.PlatformCatalog
-import com.santiifm.milou.data.local.dao.ConsoleDao
 import com.santiifm.milou.store.model.Game
 import com.santiifm.milou.store.model.GameKey
 import com.santiifm.milou.store.model.GameVersions
@@ -14,7 +13,6 @@ import com.santiifm.milou.store.model.ShelfKind
 import com.santiifm.milou.store.model.StoreConsole
 import com.santiifm.milou.store.model.Version
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import javax.inject.Inject
@@ -26,22 +24,17 @@ import javax.inject.Singleton
  * catalog games. Reads the tables [StoreGamesBuilder] fills; every call runs on IO.
  */
 @Singleton
-class GameCatalog @Inject constructor(
-    private val dao: StoreGamesDao,
-    private val consoleDao: ConsoleDao,
-) {
+class GameCatalog @Inject constructor(private val dao: StoreGamesDao) {
     /** The consoles that have games, in shelf order. */
     suspend fun consoles(): List<StoreConsole> = io {
-        val counts = dao.gameCounts().filter { it.count > 0 }.associate { it.consoleId to it.count }
-        consoleDao.getAllConsoles().first()
-            .filter { it.id in counts }
+        dao.consolesWithGames()
             .map { console ->
                 val platform = PlatformCatalog.forConsole(console.id, console.name)
                 StoreConsole(
                     id = console.id,
                     name = platform?.displayName ?: console.name,
                     shortName = platform?.shortName ?: console.name,
-                    gameCount = counts.getValue(console.id),
+                    gameCount = console.gameCount,
                 )
             }
             .sortedWith(compareBy({ shelfOrder(it.id) }, { it.name.lowercase(Locale.ROOT) }))

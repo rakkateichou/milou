@@ -41,7 +41,7 @@ class GameCatalogTest {
     @Before
     fun setUp(): Unit = runBlocking {
         db = Room.inMemoryDatabaseBuilder(context, MilouDatabase::class.java).build()
-        catalog = GameCatalog(db.storeGamesDao(), db.consoleDao())
+        catalog = GameCatalog(db.storeGamesDao())
         db.consoleDao().insertConsoles(listOf(console(PSX, "Playstation"), console(GB, "Gameboy"), console(GBA, "Gameboy Advance")))
         db.downloadableFileDao().insertAll(
             FF7.map { (name, size, source) -> entity(PSX, name, size, source) } + listOf(

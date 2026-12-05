@@ -133,6 +133,21 @@ class StoreGamesBuilderTest {
     }
 
     @Test
+    fun `each build counts its console's games for the console list, which leaves out consoles without any`() = runBlocking {
+        fun listed() = runBlocking { db.storeGamesDao().consolesWithGames().map { Triple(it.id, it.name, it.gameCount) } }
+        builder.rebuildStale()
+        assertEquals("a rom pack is no game", listOf(Triple(GB, "Gameboy", 2), Triple(PSX, "Playstation", 2)), listed())
+
+        insert(listOf(entity(GB, "Tetris (World) (Rev 1).zip", 50_000)))
+        builder.rebuildStale()
+        assertEquals(listOf(Triple(GB, "Gameboy", 3), Triple(PSX, "Playstation", 2)), listed())
+
+        db.downloadableFileDao().deleteFilesByConsoleId(GB)
+        builder.rebuildStale()
+        assertEquals(listOf(Triple(PSX, "Playstation", 2)), listed())
+    }
+
+    @Test
     fun `new grouping rules build every console again`() = runBlocking {
         builder.rebuildStale()
         db.openHelper.writableDatabase.execSQL("UPDATE store_builds SET rules = ${StoreGamesBuilder.RULES - 1}")
