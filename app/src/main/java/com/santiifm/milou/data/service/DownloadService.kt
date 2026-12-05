@@ -26,10 +26,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.BufferedOutputStream
@@ -78,6 +80,11 @@ class DownloadService @Inject constructor(
     // Milou r: library-mode HTTP downloads continue where they stopped and are checked before they install.
     private val httpPartials by lazy { HttpPartials(File(context.cacheDir, "http_data")) }
     private val rangeDownload = RangeDownload(downloadHttpClient::createConnection)
+
+    // Milou r: the speed limit setting as it is now (null until read). A running HTTP download keeps to a change at
+    // once, as the torrents do; each used to keep the limit it started with to its end.
+    private val speedLimitNow = settingsRepository.limitSpeed.map<Float, Float?> { it }
+        .stateIn(serviceScope, SharingStarted.Eagerly, null)
 
     init {
         serviceScope.launch {
@@ -411,8 +418,8 @@ class DownloadService @Inject constructor(
             val timeSinceCheck = (now - lastSpeedCheckTime) / 1000f
             if (timeSinceCheck >= Constants.SPEED_CHECK_INTERVAL_MS / 1000f) {
                 val spd = downloadSpeedController.calculateSpeed(bytesSinceCheck, timeSinceCheck)
-                // Milou r: the setting is in KB/s, the speed in MB/s.
-                downloadSpeedController.applySpeedThrottling(spd, SpeedLimit.httpMbPerSecond(initialSpeedLimit), bytesSinceCheck, timeSinceCheck)
+                // Milou r: the setting is in KB/s, the speed in MB/s; and the setting as it is now.
+                downloadSpeedController.applySpeedThrottling(spd, SpeedLimit.httpMbPerSecond(speedLimitNow.value ?: initialSpeedLimit), bytesSinceCheck, timeSinceCheck)
                 lastSpeedCheckTime = now
                 bytesSinceCheck = 0L
             }

@@ -240,6 +240,29 @@ class DownloadServiceTest {
     }
 
     @Test
+    fun `a speed limit set during an HTTP download slows the rest of it`() {
+        val body = Random(28).nextBytes(300_000)
+        val server = server(body).apply { stallAfter = 250_000 }
+        val game = httpFile("Limited (USA).gba", server.url, body.size.toLong())
+        catalog(game)
+        val service = service() // no limit when it starts
+
+        service.startDownload(game)
+        assertTrue("the download never got to its read", server.stalled.tryAcquire(20, TimeUnit.SECONDS))
+        settings.limitSpeed.value = 100f // "100 KB/s", set while the download waits for the rest
+        Thread.sleep(150)
+        val released = System.nanoTime()
+        server.proceed.release()
+        waitFor("the install", timeoutMs = 30_000) { statusOf(game) == DownloadStatus.COMPLETED }
+        val seconds = (System.nanoTime() - released) / 1e9
+
+        // As in the test above, at 100 KB/s the throttle holds the download about 2.2 s more. With the limit it started
+        // with (none), it ended at once.
+        assertTrue("took ${"%.2f".format(seconds)} s after the stall", seconds >= 1.0)
+        assertArrayEquals(body, File(roms, "gba/Limited (USA).gba").readBytes())
+    }
+
+    @Test
     fun `a Stop during the library copy, which it can't stop, leaves the game installed and recorded`() {
         val server = server()
         val game = httpFile("Copied (USA).gba", server.url, body.size.toLong())
