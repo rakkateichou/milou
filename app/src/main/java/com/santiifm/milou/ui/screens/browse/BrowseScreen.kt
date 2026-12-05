@@ -89,6 +89,7 @@ import com.santiifm.milou.data.local.entity.leafName
 import com.santiifm.milou.data.local.entity.splitBars
 import com.santiifm.milou.data.model.DownloadItemModel
 import com.santiifm.milou.data.model.DownloadStatus
+import com.santiifm.milou.ui.companion.LocalCompanion
 import com.santiifm.milou.ui.input.GamepadShortcutHandler
 import com.santiifm.milou.ui.input.focusRing
 import com.santiifm.milou.ui.navigation.NavRoutes
@@ -121,8 +122,12 @@ fun BrowseScreen(
     val scope = rememberCoroutineScope()
     val inputModes = LocalInputModeManager.current
     val cards = remember { CardFocusMemory() }
+    // The second screen's companion shows the game that last gained the focus.
+    val companion = LocalCompanion.current
     val onCardFocus: (BrowseRow, Boolean) -> Unit = { row, focused ->
-        cards.onFocusChanged(row.file.id, focused, touchMode = inputModes.inputMode == InputMode.Touch)
+        if (cards.onFocusChanged(row.file.id, focused, touchMode = inputModes.inputMode == InputMode.Touch)) {
+            companion.gameFocused(row)
+        }
     }
     // L1/R1/Select replace the results under the focused game: focus moves to the new first game once it loads.
     var focusFirstPending by remember { mutableStateOf(false) }
@@ -164,6 +169,7 @@ fun BrowseScreen(
         shownRowsSpec.value = rowsSpec
         if (rowsSpec == null || previous == null || previous == rowsSpec) return@LaunchedEffect
         cards.resultsReplaced()
+        companion.resultsReplaced(state.rows.mapTo(HashSet()) { it.file.id })
         if (state.grid) gridState.scrollToItem(0) else listState.scrollToItem(0)
         if (focusFirstPending) {
             focusFirstPending = false
@@ -192,6 +198,7 @@ fun BrowseScreen(
     BackHandler(enabled = showFilters) { showFilters = false }
     // Back (gesture, a keyboard's Esc) with the on-screen keyboard closed leaves the search field, not the app.
     BackHandler(enabled = searchFocused && !showFilters) { leaveSearch() }
+    LaunchedEffect(searchFocused, showFilters) { companion.browseContext(searchFocused, showFilters) }
     val inputMode = inputModes.inputMode
     // A card that lost the focus to touch mode (say, a tap on the second screen) gets it back with the next D-pad
     // press. Before the filter panel's own effect, so the panel's first chip still wins when X opened it.
@@ -271,8 +278,7 @@ fun BrowseScreen(
                 }
                 Spacer(Modifier.weight(1f))
                 Text(
-                    if (searchFocused) "A keyboard · B results · D-pad moves out"
-                    else "A open · X filters · Y search · L1/R1 console · Select sort",
+                    if (searchFocused) SEARCH_HINT else BROWSE_HINT,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                     maxLines = 1,

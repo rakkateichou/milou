@@ -55,6 +55,12 @@ internal fun BrowseSearchField(
     )
 }
 
+/** The controller's keys on Browse, under the results (and on the second screen's companion). */
+internal const val BROWSE_HINT = "A open · X filters · Y search · L1/R1 console · Select sort"
+
+/** The same while the search field has the focus. */
+internal const val SEARCH_HINT = "A keyboard · B results · D-pad moves out"
+
 /** Where B (or Search) out of the search field puts the focus. */
 internal enum class SearchExit { LAST_CARD, FIRST_RESULT, FIRST_WHEN_LOADED, CHIPS }
 

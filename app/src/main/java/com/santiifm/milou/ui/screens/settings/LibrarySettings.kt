@@ -58,6 +58,7 @@ import com.santiifm.milou.data.local.DEFAULT_LIBRARY_ROOT
 import com.santiifm.milou.data.local.dao.ConsoleDao
 import com.santiifm.milou.data.local.dao.LibraryDao
 import com.santiifm.milou.data.repository.SettingsRepository
+import com.santiifm.milou.ui.companion.CompanionSettingsRow
 import com.santiifm.milou.ui.input.gamepadTextField
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -281,6 +282,7 @@ fun LibrarySettingsSection(viewModel: LibrarySettingsViewModel = hiltViewModel()
                 editing = null
             }
         }
+        CompanionSettingsRow() // the second screen (only when there is one)
         Spacer(Modifier.height(8.dp))
         HorizontalDivider()
         Text("Download folder (used when the library is off)", style = MaterialTheme.typography.titleMedium)

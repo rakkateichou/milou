@@ -5,6 +5,7 @@ import androidx.room.Embedded
 import androidx.room.Query
 import androidx.room.RawQuery
 import androidx.sqlite.db.SupportSQLiteQuery
+import com.santiifm.milou.core.browse.BrowseQuery
 import com.santiifm.milou.data.local.entity.DownloadableFileEntity
 
 /** A browse result: the catalog row and whether the library already has it. */
@@ -45,6 +46,18 @@ interface BrowseDao {
            ORDER BY disc ASC, regionRank ASC, fileName COLLATE NOCASE ASC LIMIT 200"""
     )
     suspend fun versions(consoleId: String, title: String): List<DownloadableFileEntity>
+
+    /** [versions] with whether the library has each one (the second-screen companion's Versions list). */
+    @Query(
+        "SELECT df.*, (" + BrowseQuery.IN_LIBRARY_SQL + ") AS inLibrary FROM downloadable_files df " +
+            "WHERE df.consoleId = :consoleId AND df.title = :title COLLATE NOCASE " +
+            "ORDER BY df.disc ASC, df.regionRank ASC, df.fileName COLLATE NOCASE ASC LIMIT 200"
+    )
+    suspend fun versionRows(consoleId: String, title: String): List<BrowseRow>
+
+    /** How many versions [versions] would list, without its limit. */
+    @Query("SELECT COUNT(*) FROM downloadable_files WHERE consoleId = :consoleId AND title = :title COLLATE NOCASE")
+    suspend fun versionCount(consoleId: String, title: String): Int
 
     @Query("SELECT * FROM downloadable_files WHERE consoleId = :consoleId AND nameKey IN (:nameKeys)")
     suspend fun byNameKeys(consoleId: String, nameKeys: List<String>): List<DownloadableFileEntity>
