@@ -17,12 +17,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.libtorrent4j.Priority.DEFAULT
+import org.libtorrent4j.Priority.IGNORE
 
 /**
  * A torrent download between DownloadService, TorrentDownloadService and the progress bridge. The bridge and the
@@ -146,6 +149,21 @@ class TorrentRunTest {
             TorrentRun.lettingGo(letGo = { delay(1); letGo++ }) { currentCoroutineContext().job.cancel(); false }
         }.join()
         assertEquals(1, letGo)
+    }
+
+    // The file priorities. Each console is one torrent, so two games of a console downloading at once share a handle.
+
+    @Test
+    fun `only the files still tracked download`() {
+        // Games at index 1 and 3; the one at 1 was stopped (or finished and deleted), 3 goes on.
+        assertArrayEquals(arrayOf(IGNORE, DEFAULT, IGNORE, DEFAULT, IGNORE), TorrentRun.priorities(5, setOf(1, 3)))
+        assertArrayEquals(arrayOf(IGNORE, IGNORE, IGNORE, DEFAULT, IGNORE), TorrentRun.priorities(5, setOf(3)))
+    }
+
+    @Test
+    fun `a file index past the torrent's files is left out`() {
+        assertArrayEquals(arrayOf(DEFAULT, IGNORE), TorrentRun.priorities(2, setOf(0, 7)))
+        assertArrayEquals(arrayOf(IGNORE, IGNORE), TorrentRun.priorities(2, emptySet()))
     }
 
     private fun item(fileName: String, status: DownloadStatus, console: String = "gameboy") = DownloadItemModel(

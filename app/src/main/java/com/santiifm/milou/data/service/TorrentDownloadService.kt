@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.libtorrent4j.Priority
 import org.libtorrent4j.TorrentFlags
+import org.libtorrent4j.TorrentHandle
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -90,11 +91,7 @@ class TorrentDownloadService @Inject constructor(
         // Build merged priorities: IGNORE all files, then DEFAULT for every file currently tracked
         // from this torrent (including the one we just added). This prevents concurrent startDownload
         // calls from clobbering each other's priority and leaving sibling files un-downloaded.
-        val priorities = Array(torrentInfo.numFiles()) { Priority.IGNORE }
-        for (idx in progressBridge.getTrackedFileIndicesForHandle(handle)) {
-            if (idx < priorities.size) priorities[idx] = Priority.DEFAULT
-        }
-        handle.prioritizeFiles(priorities)
+        prioritizeTracked(handle, torrentInfo.numFiles()) // Milou r: also when cancel or finish keep the handle
         // Milou r: the handle was added in upload mode (TorrentHandleRegistry); the priorities are set now.
         handle.unsetFlags(TorrentFlags.UPLOAD_MODE)
 
@@ -127,6 +124,7 @@ class TorrentDownloadService @Inject constructor(
             Log.i(TAG, "Handle released after successful move for ${file.fileName}")
         } else {
             Log.i(TAG, "Handle kept alive after move for ${file.fileName} ($stillTracked files still active)")
+            handle?.let(::prioritizeKept) // Milou r
         }
     }
 
@@ -145,10 +143,31 @@ class TorrentDownloadService @Inject constructor(
             Log.i(TAG, "Stopped and purged torrent download for ${file.fileName}")
         } else {
             Log.i(TAG, "Stopped tracking ${file.fileName}, handle kept alive ($remainingForThisTorrent files still active)")
+            handle?.let(::prioritizeKept) // Milou r
         }
 
         // Milou r: DownloadService marks it STOPPED, unless the download was started again meanwhile.
     }
 
     companion object { private const val TAG = "TorrentDownloadService" }
+
+    // Milou r: every file of the torrent IGNORE but the ones its downloads track (TorrentRun.priorities). One at a time:
+    // a start and a stop on the same torrent each set them from the files they saw tracked, and the later write could
+    // leave the file that had just started at IGNORE.
+    private val priorityLock = Any()
+
+    private fun prioritizeTracked(handle: TorrentHandle, numFiles: Int) = synchronized(priorityLock) {
+        handle.prioritizeFiles(TorrentRun.priorities(numFiles, progressBridge.getTrackedFileIndicesForHandle(handle)))
+    }
+
+    // Milou r: a handle kept for a sibling's download. Its files kept their priorities, so a stopped file went on
+    // downloading beside the sibling (only startDownload set them), and a finished, deleted one came back on a recheck.
+    private fun prioritizeKept(handle: TorrentHandle) {
+        try {
+            val numFiles = handle.torrentFile()?.numFiles() ?: return
+            prioritizeTracked(handle, numFiles)
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not set the file priorities of a kept torrent: ${e.message}")
+        }
+    }
 }

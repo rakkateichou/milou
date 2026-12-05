@@ -3,6 +3,7 @@ package com.santiifm.milou.data.service
 import com.santiifm.milou.data.model.DownloadStatus
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import org.libtorrent4j.Priority
 
 /**
  * Milou r: a torrent download between [DownloadService], [TorrentDownloadService] and [TorrentProgressBridge].
@@ -29,6 +30,13 @@ object TorrentRun {
      */
     fun bridgeReports(current: DownloadStatus?): Boolean =
         current == DownloadStatus.QUEUED || current == DownloadStatus.DOWNLOADING || current == DownloadStatus.COMPLETED
+
+    /**
+     * The file priorities of a torrent of [numFiles] files whose downloads track the files [tracked]: those DEFAULT,
+     * every other IGNORE (also a stopped or finished one, so it doesn't go on downloading beside its sibling).
+     */
+    fun priorities(numFiles: Int, tracked: Set<Int>): Array<Priority> =
+        Array(numFiles) { if (it in tracked) Priority.DEFAULT else Priority.IGNORE }
 
     /**
      * Runs a torrent download: [run] starts it, waits for its end and moves the file, and says whether it moved it
