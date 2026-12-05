@@ -129,8 +129,12 @@ interface StoreGamesDao {
         const val FILE_COLUMNS = "id, name, fileName, consoleId, fileSize, fileExtension, title, displayTitle, " +
             "nameKey, regions, languages, flags, disc, regionRank, contentType"
 
-        /** Whether the library has a file of the game `g`. */
-        const val OWNED = "EXISTS (SELECT 1 FROM store_game_keys k JOIN library_entries le " +
+        /**
+         * Whether the library has a file of the game `g`: each of the game's keys, looked up in the library. CROSS JOIN
+         * keeps that order; with a plain JOIN SQLite went through every library entry of the console for every game,
+         * which grows with the library.
+         */
+        const val OWNED = "EXISTS (SELECT 1 FROM store_game_keys k CROSS JOIN library_entries le " +
             "ON le.consoleId = k.consoleId AND le.nameKey = k.nameKey WHERE k.consoleId = g.consoleId AND k.titleKey = g.titleKey)"
 
         /** USA (0) and World (1) first: the regions the store defaults to. */
