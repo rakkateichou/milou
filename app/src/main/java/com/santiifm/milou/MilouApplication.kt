@@ -11,6 +11,7 @@ import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
+import com.santiifm.milou.core.covers.CoverHttp
 import com.santiifm.milou.data.local.dao.LibraryDao
 import dagger.hilt.android.HiltAndroidApp
 import okio.Path.Companion.toOkioPath
@@ -89,7 +90,7 @@ class MilouApplication : Application(), SingletonImageLoader.Factory {
     /** Milou r: box art, cached on disk so the grid works offline once seen. */
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
-            .components { add(OkHttpNetworkFetcherFactory()) }
+            .components { add(OkHttpNetworkFetcherFactory(callFactory = { CoverHttp.client() })) }
             .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.2).build() }
             .diskCache {
                 DiskCache.Builder()
