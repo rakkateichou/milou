@@ -45,6 +45,15 @@ class CoverColorsTest {
     }
 
     @Test
+    fun `the + 30 lets a large quiet ground beat a small colourful patch`() {
+        // 90 % of a near grey (chroma 10), 10 % red: 900 x (10 + 30) against 100 x (192 + 30). Counted by chroma alone
+        // the red would win (900 x 10 against 100 x 192).
+        val quiet = 0xFF808A80.toInt()
+        assertEquals(10, CoverColors.chroma(quiet))
+        assertEquals(quiet, CoverColors.of(pixels(quiet to 900, red to 100))!!.vivid)
+    }
+
+    @Test
     fun `the average is the mean of every pixel`() {
         val c = CoverColors.of(pixels(0xFF000000.toInt() to 1, white to 1))!!
         assertEquals(0xFF808080.toInt(), c.average)
@@ -106,5 +115,72 @@ class CoverColorsTest {
         assertEquals(first, second)
         assertEquals(1, reads)
         assertEquals("a\t#e02020\t#808080\n", CoverColorCache.line("a", CoverColors(red, grey)))
+    }
+
+    private fun cacheFile() = tmp.root.resolve("files").resolve(CoverColorCache.FILE).also { it.parentFile!!.mkdirs() }
+
+    private val a = "a\t#e02020\t#808080\n"
+    private val b = "b c\t#102060\t#ffffff\n"
+
+    @Test
+    fun `lines that don't parse and keys written twice are dropped from the file as it is read`() {
+        val file = cacheFile()
+        file.writeText(a + "broken\n\nx\t#zzzzzz\t#000000\n" + "b c\t#000000\t#000000\n" + b)
+        val cache = CoverColorCache(file)
+        cache.load()
+        assertEquals("rewritten clean, the last line of a key winning", a + b, file.readText())
+        assertEquals(CoverColors(navy, white), cache["b c"])
+        assertTrue(file.parentFile!!.listFiles()!!.none { it.name.endsWith(".tmp") })
+        // A clean file is left alone.
+        val stamp = file.lastModified() - 10_000
+        file.setLastModified(stamp)
+        CoverColorCache(file).load()
+        assertEquals(stamp, file.lastModified())
+    }
+
+    @Test
+    fun `a line cut short by a kill doesn't swallow the next one`() {
+        val file = cacheFile()
+        file.writeText(a + "b c\t#1020")
+        CoverColorCache(file).put("d", CoverColors(white, red))
+        val again = CoverColorCache(file)
+        assertEquals(CoverColors(red, grey), again["a"])
+        assertEquals(CoverColors(white, red), again["d"])
+        assertNull(again["b c"])
+        assertEquals(a + "d\t#ffffff\t#e02020\n", file.readText())
+    }
+
+    @Test
+    fun `a last line whole but for its line break is kept, and the next one starts a line of its own`() {
+        val file = cacheFile()
+        file.writeText(a + b.trimEnd('\n'))
+        CoverColorCache(file).put("d", CoverColors(white, red))
+        val again = CoverColorCache(file)
+        assertEquals(CoverColors(navy, white), again["b c"])
+        assertEquals(CoverColors(white, red), again["d"])
+        assertEquals(3, again.size())
+    }
+
+    @Test
+    fun `the same colours again write nothing`() {
+        val file = cacheFile()
+        val cache = CoverColorCache(file)
+        cache.put("a", CoverColors(red, grey))
+        cache.put("a", CoverColors(red, grey))
+        assertEquals(a, file.readText())
+        // New colours for a key: the new line wins when the file is read.
+        cache.put("a", CoverColors(navy, white))
+        assertEquals(CoverColors(navy, white), CoverColorCache(file)["a"])
+    }
+
+    @Test
+    fun `load reads the whole file up front, so a later get doesn't touch the disk`() {
+        val file = cacheFile()
+        file.writeText(a + b)
+        val cache = CoverColorCache(file)
+        cache.load() // on a background dispatcher, in the store
+        assertTrue(file.delete())
+        assertEquals(CoverColors(red, grey), cache["a"])
+        assertEquals(CoverColors(navy, white), cache["b c"])
     }
 }

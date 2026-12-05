@@ -2,6 +2,9 @@ package com.santiifm.milou.store.meta
 
 import android.graphics.Bitmap
 import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
  * A box art's two colours (the mockup's scripts/images.py): [vivid], the colour the cover is known by (of a 5-colour
@@ -96,12 +99,19 @@ data class CoverColors(val vivid: Int, val average: Int) {
 
 /**
  * The colours of box art already looked at, kept in a file in the app's files dir (no database: a line per cover,
- * `key<TAB>vivid<TAB>average` with the colours as #rrggbb), so a cover is read once. A line that doesn't parse is
- * skipped (and dropped at the next write). Thread-safe.
+ * `key<TAB>vivid<TAB>average` with the colours as #rrggbb), so a cover is read once.
+ *
+ * The file is read once, by [load]: call it on a background dispatcher before the main thread first asks, or the first
+ * [get] or [put] reads it on its own thread (the store's input never waits for the disk, plan §3.2). A file with a line
+ * that doesn't parse (a write cut short when the app was killed), a key twice, or no line break at its end is
+ * rewritten clean as it is read, so the next line appended starts a line of its own. Thread-safe.
  */
 class CoverColorCache(private val file: File) {
     private val map = LinkedHashMap<String, CoverColors>()
     private var loaded = false
+
+    // Whether the file ends with a line break (or is empty): a line appended after one that was cut short would join it.
+    private var endsWithBreak = true
 
     @Synchronized
     operator fun get(key: String): CoverColors? {
@@ -109,7 +119,7 @@ class CoverColorCache(private val file: File) {
         return map[key]
     }
 
-    /** Remembers [colors] for [key] (a cover's url or name) and appends it to the file. */
+    /** Remembers [colors] for [key] (a cover's url or name) and appends it to the file (nothing when it has them). */
     @Synchronized
     fun put(key: String, colors: CoverColors) {
         require('\t' !in key && '\n' !in key) { "a cache key has no tabs or line breaks" }
@@ -117,7 +127,8 @@ class CoverColorCache(private val file: File) {
         if (map[key] == colors) return
         map[key] = colors
         file.parentFile?.mkdirs()
-        file.appendText(line(key, colors))
+        file.appendText((if (endsWithBreak) "" else "\n") + line(key, colors))
+        endsWithBreak = true
     }
 
     /** The colours for [key], from the cache or worked out by [read] (and kept); null when [read] gives none. */
@@ -126,11 +137,36 @@ class CoverColorCache(private val file: File) {
     @Synchronized
     fun size(): Int { load(); return map.size }
 
-    private fun load() {
+    /** Reads the file, the first time only; rewrites it clean when it isn't (see the class). Any thread. */
+    @Synchronized
+    fun load() {
         if (loaded) return
         loaded = true
         if (!file.isFile) return
-        file.forEachLine { l -> parse(l)?.let { (k, c) -> map[k] = c } }
+        val text = file.readText()
+        if (text.isEmpty()) return
+        endsWithBreak = text.endsWith('\n')
+        var clean = endsWithBreak
+        val lines = text.split('\n').let { if (endsWithBreak) it.dropLast(1) else it }
+        for (l in lines) {
+            val e = parse(l)
+            if (e == null || e.first in map) clean = false
+            if (e != null) map[e.first] = e.second
+        }
+        if (!clean) rewrite()
+    }
+
+    /** Writes the file anew from what was read, through a temporary file (a kill mid-write leaves the old one). */
+    private fun rewrite() {
+        val tmp = File(file.path + ".tmp")
+        try {
+            tmp.writeText(map.entries.joinToString("") { (k, c) -> line(k, c) })
+            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            endsWithBreak = true
+        } catch (e: IOException) {
+            // Kept as it is: put() still starts its line on a line of its own.
+            tmp.delete()
+        }
     }
 
     companion object {
