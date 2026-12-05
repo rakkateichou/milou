@@ -80,6 +80,15 @@ class CatalogQueryPlanTest {
     }
 
     @Test
+    fun `a library entry a game has isn't looked for among the system files`() {
+        val program = db.openHelper.readableDatabase.query(SimpleSQLiteQuery("EXPLAIN ${StoreGamesDao.LIBRARY_ENTRIES}", arrayOf(64))).use { c ->
+            buildList { while (c.moveToNext()) add(c.getString(1)) }
+        }
+        // SQLite works out both sides of an OR before it ORs them; a CASE goes on to its ELSE only when it has to.
+        assertTrue("$program", "Or" !in program)
+    }
+
+    @Test
     fun `a list of games of several consoles is looked up by key`() {
         val sql = StoreGamesDao.GAMES.replace(":consoleIds", "?, ?").replace(":titleKeys", "?, ?, ?")
         val plan = plan(sql, GB, "sony_playstation", "wario land", "alleyway", "final fantasy vii")
