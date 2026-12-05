@@ -88,7 +88,10 @@ class TorrentSessionKeeperTest {
 
     @Test
     fun `the session is started and paused on the keeper's thread, never the caller's`() {
-        val executor = Executors.newSingleThreadExecutor { Thread(it, "keeper") }
+        // The thread itself, not its name: with assertions on (Gradle's tests), kotlinx.coroutines names a thread
+        // "keeper @coroutine#5" while a coroutine runs on it, and the pause can still be running when this test looks.
+        var keeperThread: Thread? = null
+        val executor = Executors.newSingleThreadExecutor { Thread(it, "keeper").also { t -> keeperThread = t } }
         val scope = CoroutineScope(SupervisorJob() + executor.asCoroutineDispatcher())
         try {
             val session = FakeSession()
@@ -101,7 +104,7 @@ class TorrentSessionKeeperTest {
             assertTrue("paused once idle", session.pausedOnce.await(5, TimeUnit.SECONDS))
             assertEquals(listOf("listen", "start", "pause"), session.calls)
             assertTrue("no session call on the caller's thread", session.threads.none { it === caller })
-            assertTrue(session.threads.all { it.name == "keeper" })
+            assertTrue("every session call on the keeper's thread", session.threads.all { it === keeperThread })
             // A metadata fetch can wait 20 s: it runs where it was called, not on the keeper's one thread.
             assertSame(caller, fetchedOn)
         } finally {
