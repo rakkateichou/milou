@@ -77,6 +77,13 @@ internal class CompanionPresentation(
         w.setBackgroundDrawable(ColorDrawable(surfaceArgb(context))) // no white flash (the XML theme is light)
         setCancelable(false)
     }
+
+    /**
+     * After a show() that threw: show() runs onStart(), which registers the presentation's display listener, before
+     * it adds the window, and dismiss() does nothing for a window that was never added. Without this the display
+     * manager would keep the listener, and through it this presentation and the activity, for good.
+     */
+    fun abandon() = onStop()
 }
 
 /** The surface colour MilouTheme uses (it only changes primary, secondary and tertiary) for the system's mode. */

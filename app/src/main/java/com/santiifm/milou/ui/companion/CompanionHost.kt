@@ -158,9 +158,11 @@ internal class PresentationWindow private constructor(
                 window
             } catch (e: WindowManager.InvalidDisplayException) {
                 Log.w(TAG, "Display ${display.displayId} is gone: ${e.message}")
+                window.presentation.abandon()
                 null
             } catch (e: WindowManager.BadTokenException) {
                 Log.w(TAG, "Display ${display.displayId} refused the companion: ${e.message}")
+                window.presentation.abandon()
                 null
             }
         }

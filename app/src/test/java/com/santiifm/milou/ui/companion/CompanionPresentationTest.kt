@@ -5,6 +5,8 @@ import android.hardware.display.DisplayManager
 import android.os.Looper
 import android.view.Display
 import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.Text
@@ -27,7 +29,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowDisplayManager
+import org.robolectric.shadows.ShadowWindowManagerImpl
 
 /**
  * The companion's window: never focusable, the whole display, the activity's owners, its own saved-state key. On
@@ -102,6 +107,22 @@ class CompanionPresentationTest {
     }
 
     @Test
+    @Config(shadows = [RefusingWindowManager::class])
+    fun `a display that refuses the window keeps nothing of it`() {
+        val before = displayListeners()
+        val window = PresentationWindow.open(activity, display, {}, onSelfDismissed = {})
+        assertNull(window)
+        assertEquals("the presentation's display listener (and with it the activity) is let go", before, displayListeners())
+    }
+
+    /** The display listeners registered with the framework right now. */
+    private fun displayListeners(): Int {
+        val global = Class.forName("android.hardware.display.DisplayManagerGlobal").getMethod("getInstance").invoke(null)
+        val field = global.javaClass.getDeclaredField("mDisplayListeners").apply { isAccessible = true }
+        return (field.get(global) as Collection<*>).size
+    }
+
+    @Test
     fun `the companion's content composes in the window`() {
         val presentation = CompanionPresentation(activity, display) {
             CompanionContent(CompanionUi.Empty, NoActions)
@@ -123,5 +144,20 @@ class CompanionPresentationTest {
         override fun retryFailed() = Unit
         override fun showTab(detailsId: Long, tab: DetailsTab) = Unit
         override fun listScrolled(detailsId: Long, tab: DetailsTab, firstVisible: Int) = Unit
+    }
+}
+
+/**
+ * A display that refuses presentation windows, as the window manager does when the display was removed between
+ * picking it and adding the window (InvalidDisplayException from addView, after the presentation's onStart).
+ */
+@Implements(className = "android.view.WindowManagerImpl", isInAndroidSdk = false)
+class RefusingWindowManager : ShadowWindowManagerImpl() {
+    @Implementation
+    override fun addView(view: View, layoutParams: ViewGroup.LayoutParams) {
+        if ((layoutParams as? LayoutParams)?.type == LayoutParams.FIRST_SYSTEM_WINDOW + 37) { // TYPE_PRESENTATION
+            throw WindowManager.InvalidDisplayException("display removed")
+        }
+        super.addView(view, layoutParams)
     }
 }
