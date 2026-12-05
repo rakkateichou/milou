@@ -18,7 +18,9 @@ Obtainium on the device follows these releases.
 
 - If the fork's commits no longer rebase cleanly, the run fails (GitHub emails about failed runs) and they need
   rebasing by hand.
-- Pull requests to `milou-r` get the unit tests and a signed APK as a workflow artifact, without a release.
+- Pull requests to `milou-r` get the unit tests and a signed APK as a workflow artifact, without a release. The APK
+  carries the latest release's number (its versionCode and versionName), so `adb install -r` puts it over the
+  installed release and keeps the data; Obtainium sees nothing new, and the next release replaces it.
 
 Secrets: `KEYSTORE` (the keystore, base64), `KEYSTORE_KEY_ALIAS`, `KEYSTORE_KEY_PASSWORD`, `KEYSTORE_STORE_PASSWORD`.
 The keystore is also kept off GitHub; without it no update can be installed over the app.
