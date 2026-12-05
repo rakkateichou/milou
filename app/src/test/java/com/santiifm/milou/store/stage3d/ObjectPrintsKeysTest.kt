@@ -53,4 +53,30 @@ class ObjectPrintsKeysTest {
         // The game's own prints are its own.
         assertTrue(a.filter { !it.gameId.startsWith("kit:") }.all { it.gameId == "a" })
     }
+
+    @Test
+    fun `a cartridge loads its label, end label and face, and its sticker and back once it opens or turns`() {
+        for (f in KitFormats.CARTS) {
+            assertEquals(f.key, setOf(PrintKind.LABEL, PrintKind.LABEL_GREY, PrintKind.SPINE, PrintKind.CART_FACE), kinds(ObjectPrints.keys("a", f, 0)))
+            val full = ObjectPrints.keys("a", f, 1, full = true)
+            assertEquals(f.key, setOf(PrintKind.LABEL, PrintKind.LABEL_GREY, PrintKind.SPINE, PrintKind.CART_FACE, PrintKind.BACK, PrintKind.CART_BACK), kinds(full))
+            assertTrue(full.all { it.tier == 1 })
+            // Nothing of a case: no cover, no inside, no medium.
+            assertTrue(kinds(full).none { it in setOf(PrintKind.COVER, PrintKind.COVER_GREY, PrintKind.LID, PrintKind.FLOOR, PrintKind.DATA, PrintKind.SHADOW, PrintKind.HINGE, PrintKind.MEDIUM_BACK) })
+        }
+    }
+
+    @Test
+    fun `a cartridge's face and back are shared by its format's games, per format`() {
+        val a = ObjectPrints.keys("a", KitFormats.GB, 0, full = true)
+        val b = ObjectPrints.keys("b", KitFormats.GB, 0, full = true)
+        val shared = a.intersect(b.toSet())
+        assertEquals(setOf(PrintKind.CART_FACE, PrintKind.CART_BACK), kinds(shared.toList()))
+        assertTrue(shared.all { it.gameId.startsWith("kit:") })
+        // The Game Boy Color has the Game Boy's mould in another colour: its own prints.
+        fun key(f: KitFormat, k: PrintKind) = ObjectPrints.keys("a", f, 0, full = true).first { it.kind == k }
+        assertNotEquals(key(KitFormats.GB, PrintKind.CART_FACE), key(KitFormats.GBC, PrintKind.CART_FACE))
+        assertNotEquals(key(KitFormats.GB, PrintKind.CART_BACK), key(KitFormats.GBC, PrintKind.CART_BACK))
+        assertEquals(PrintKey("kit:cartface:SNES", PrintKind.CART_FACE, 1), ObjectPrints.shared(PrintKind.CART_FACE, KitFormats.SNES, 1))
+    }
 }

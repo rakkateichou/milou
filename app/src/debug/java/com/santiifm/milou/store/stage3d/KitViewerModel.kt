@@ -19,12 +19,23 @@ data class KitItem(
     val snap: Boolean = false,
 )
 
-/** What the viewer's controls change: the shelf objects' looks, which one is selected, the turntable's turn. */
+/** Which games the viewer shows: the cases (the mockup's PSP shelf, every case format) or the cartridges. */
+enum class KitSet {
+    CASES, CARTS;
+
+    val next: KitSet get() = entries[(ordinal + 1) % entries.size]
+}
+
+/**
+ * What the viewer's controls change: the shelf objects' looks, which one is selected, the turntable's turn, and which
+ * [set] of games is on the shelves (a change rebuilds the viewer).
+ */
 data class KitViewerState(
     val selected: Int,
     val looks: List<ObjLook>,
     val ttTurn: Float = 0f,
     val reduced: Boolean = false,
+    val set: KitSet = KitSet.CASES,
 )
 
 /** A control of the viewer (buttons, sliders, the controller). */
@@ -52,6 +63,8 @@ sealed interface KitAction {
     /** Spin: as the download says, forced on, forced off. */
     data object CycleSpin : KitAction
     data object ToggleReduced : KitAction
+    /** L2 / R2: the cases or the cartridges. */
+    data object SwitchSet : KitAction
 }
 
 /**
@@ -62,11 +75,12 @@ sealed interface KitAction {
 class KitViewerModel(private val rows: IntArray, private val centres: FloatArray, private val stageW: Float = 833f) {
     val size: Int get() = rows.size
 
-    fun initial(selected: Int, progress: Map<Int, Float> = emptyMap(), reduced: Boolean = false): KitViewerState =
+    fun initial(selected: Int, progress: Map<Int, Float> = emptyMap(), reduced: Boolean = false, set: KitSet = KitSet.CASES): KitViewerState =
         KitViewerState(
             selected = selected,
             looks = List(size) { i -> ObjLook(state = if (i == selected) ObjState.FOCUS else ObjState.SHELF, progress = progress[i]) },
             reduced = reduced,
+            set = set,
         )
 
     fun reduce(s: KitViewerState, a: KitAction): KitViewerState {
@@ -107,6 +121,7 @@ class KitViewerModel(private val rows: IntArray, private val centres: FloatArray
             KitAction.ToggleQueued -> with(cur.copy(queued = !cur.queued))
             KitAction.CycleSpin -> with(cur.copy(spin = when (cur.spin) { null -> true; true -> false; false -> null }))
             KitAction.ToggleReduced -> s.copy(reduced = !s.reduced)
+            KitAction.SwitchSet -> s.copy(set = s.set.next)
         }
     }
 
@@ -159,6 +174,7 @@ class KitViewerModel(private val rows: IntArray, private val centres: FloatArray
             KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_E -> KitAction.TurnTable(90f)
             KeyEvent.KEYCODE_BUTTON_SELECT -> KitAction.ToggleQueued
             KeyEvent.KEYCODE_BUTTON_START -> KitAction.CycleSpin
+            KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.KEYCODE_C -> KitAction.SwitchSet
             else -> null
         }
     }

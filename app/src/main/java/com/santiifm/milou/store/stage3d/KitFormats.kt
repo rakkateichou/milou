@@ -1,8 +1,10 @@
 package com.santiifm.milou.store.stage3d
 
+import com.santiifm.milou.store.stage3d.kit.CartKind
 import com.santiifm.milou.store.stage3d.kit.KitShapes
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 
 /** How an object is built (d-kit.js FMT `kind`): a keep case, a CD jewel case or a loose cartridge. */
 enum class ObjectKind { KEEP, JEWEL, CART }
@@ -39,7 +41,7 @@ enum class CardKind(
  * One physical format of the kit (d-kit.js FMT, millimetres): its outside [w] x [h] x [d], shell colour, corner
  * radius, medium, the word printed on its spine and back, and how the box art is cropped for the medium's label
  * ([cropZoom] over CSS `cover`, [cropX] / [cropY] as background-position fractions). [light]: white plastic (3DS),
- * whose inside is lit grey; [card]: which game card a CARD case holds.
+ * whose inside is lit grey; [card]: which game card a CARD case holds; [cart]: a cartridge's outline and face.
  */
 data class KitFormat(
     val key: String,
@@ -58,12 +60,24 @@ data class KitFormat(
     val cropY: Float = 0.5f,
     val light: Boolean = false,
     val card: CardKind? = null,
+    val cart: CartKind? = null,
 ) {
     /** dp per mm when the object fits inside [boxW] x [boxH] dp (d-kit.js `D3.px({fit})`). */
     fun fit(boxW: Float, boxH: Float): Float = min(boxW / w, boxH / h)
 
     /** dp per mm for a front [heightDp] tall (d-kit.js `D3.px({h})`). */
     fun forHeight(heightDp: Float): Float = heightDp / h
+
+    /**
+     * dp per mm on a mixed shelf whose PS2 case is [caseH] dp tall (d-kit.js `D3.px({mix})`): smaller formats shrink
+     * less than in reality (190 / their longer side, to the power .45), so a GBA cartridge stays recognisable next to
+     * a DVD case, and a cartridge's label never prints smaller than a third of [caseH].
+     */
+    fun mix(caseH: Float): Float {
+        val p = (caseH / 190f) * (190f / max(w, h)).pow(0.45f)
+        val label = cart?.label ?: return p
+        return max(p, caseH * 0.33f / label[3])
+    }
 
     /** The object's size in dp at [px] dp per mm (d-kit.js `D3.dims`: depth at least 2.5 dp). */
     fun dims(px: Float) = Dims(w * px, h * px, max(2.5f, d * px), px)
@@ -81,11 +95,14 @@ data class KitFormat(
 }
 
 /**
- * The kit's case formats: d-kit.js FMT's keep and jewel cases with their media, plus two the mockup doesn't have, PS
- * Vita (research/vita.md) and Sega CD (a CD jewel case, as PS1 and Dreamcast). The cartridges come with the next step
- * of the kit (store3d-carts).
+ * The kit's formats: d-kit.js FMT's keep and jewel cases with their media and its cartridges, plus the ones the
+ * mockup doesn't have: PS Vita (research/vita.md), Sega CD (a CD jewel case, as PS1 and Dreamcast), and the Game Boy,
+ * Game Boy Color and Master System cartridges.
  */
 object KitFormats {
+    /** The word a cartridge's placeholder would print (cartridges print no band: d-kit's label is title only). */
+    private const val CART_BAND = "CARTRIDGE"
+
     val PSP = KitFormat("PSP", ObjectKind.KEEP, 105f, 180f, 14f, 0xFF22242B.toInt(), 4f, MediumKind.UMD,
         band = "UMD", cropZoom = 1.3f, cropX = .5f, cropY = .64f)
     val PS1 = KitFormat("PS1", ObjectKind.JEWEL, 142f, 125f, 10f, 0xFF0B0B0D.toInt(), 0f, MediumKind.DISC, 120f,
@@ -120,7 +137,42 @@ object KitFormats {
     val GENERIC = KitFormat("X", ObjectKind.KEEP, 135f, 190f, 14f, 0xFF111114.toInt(), 5f, MediumKind.DISC, 120f,
         DiscData.SILVER, "DISC", 1.1f, .5f, .5f)
 
-    val ALL = listOf(PSP, PS1, PS2, GC, DC, SCD, NDS, N3DS, VITA, GENERIC)
+    // Cartridges (d-kit.js FMT; crop: the label's crop leans to the top of the box, where the game's logo is).
+    val SNES = KitFormat("SNES", ObjectKind.CART, 135f, 105f, 20f, 0xFF8F8D97.toInt(), 0f, MediumKind.NONE,
+        band = CART_BAND, cropZoom = 1.08f, cropX = .5f, cropY = .22f, cart = CartKind.SNES)
+    val NES = KitFormat("NES", ObjectKind.CART, 120f, 133f, 17f, 0xFFA4A4A7.toInt(), 0f, MediumKind.NONE,
+        band = CART_BAND, cropZoom = 1f, cropX = .5f, cropY = .04f, cart = CartKind.NES)
+    val N64 = KitFormat("N64", ObjectKind.CART, 116f, 75f, 18f, 0xFF76787E.toInt(), 0f, MediumKind.NONE,
+        band = CART_BAND, cropZoom = 1f, cropX = .5f, cropY = .64f, cart = CartKind.N64)
+    val MD = KitFormat("MD", ObjectKind.CART, 110f, 135f, 17f, 0xFF161618.toInt(), 0f, MediumKind.NONE,
+        band = CART_BAND, cropZoom = 1.22f, cropX = .96f, cropY = .44f, cart = CartKind.MD)
+    val GBA = KitFormat("GBA", ObjectKind.CART, 57f, 35f, 8f, 0xFF5E5F69.toInt(), 0f, MediumKind.NONE,
+        band = CART_BAND, cropZoom = 1.14f, cropX = 1f, cropY = .05f, cart = CartKind.GBA)
+
+    /**
+     * Game Boy (not in the mockup): the grey Game Pak, 57 x 65.5 x 7.5 mm, the power lock's notch in its top right
+     * corner. Size from Wikipedia ("Game Boy Game Pak"); the face, colour and crop are a first guess (unverified).
+     */
+    val GB = KitFormat("GB", ObjectKind.CART, 57f, 65.5f, 7.5f, 0xFFA3A2A8.toInt(), 0f, MediumKind.NONE,
+        band = CART_BAND, cropZoom = 1.1f, cropX = .5f, cropY = .4f, cart = CartKind.GB)
+
+    /**
+     * Game Boy Color (not in the mockup): the Game Pak in the black of most colour games (the dual-mode ones, which
+     * keep the notch; the clear Color-only ones have none). Unverified, as [GB].
+     */
+    val GBC = KitFormat("GBC", ObjectKind.CART, 57f, 65.5f, 7.5f, 0xFF232428.toInt(), 0f, MediumKind.NONE,
+        band = CART_BAND, cropZoom = 1.1f, cropX = .5f, cropY = .4f, cart = CartKind.GB)
+
+    /**
+     * Master System (not in the mockup): a wide black cartridge, 108 x 69 x 16 mm (ConsoleMods' table, one source),
+     * the label on its upper part. Face and crop are a first guess (unverified).
+     */
+    val SMS = KitFormat("SMS", ObjectKind.CART, 108f, 69f, 16f, 0xFF19191B.toInt(), 0f, MediumKind.NONE,
+        band = CART_BAND, cropZoom = 1.1f, cropX = .5f, cropY = .45f, cart = CartKind.SMS)
+
+    val CASES = listOf(PSP, PS1, PS2, GC, DC, SCD, NDS, N3DS, VITA, GENERIC)
+    val CARTS = listOf(SNES, NES, N64, MD, GBA, GB, GBC, SMS)
+    val ALL = CASES + CARTS
 
     fun of(key: String?): KitFormat = ALL.firstOrNull { it.key == key } ?: GENERIC
 }

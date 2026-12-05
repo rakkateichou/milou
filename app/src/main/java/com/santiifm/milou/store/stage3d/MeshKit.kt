@@ -189,8 +189,9 @@ class MeshData {
     }
 
     /**
-     * A flat cap of a convex [outline] at depth [z], facing the viewer ([front]) or away. Planar UVs over the
-     * [w] x [h] face ([front]: as printed; back: mirrored, so a print reads right when the object is turned round).
+     * A flat cap of an [outline] (convex or not: [Outline.triangulate]) at depth [z], facing the viewer ([front]) or
+     * away. Planar UVs over the [w] x [h] face ([front]: as printed; back: mirrored, so a print reads right when the
+     * object is turned round).
      */
     fun cap(group: Int, outline: List<P2>, w: Float, h: Float, z: Float, front: Boolean, color: FloatArray = WHITE) {
         if (outline.size < 3) return
@@ -202,9 +203,11 @@ class MeshData {
             val u = p.x / w
             vertex(world(p, w, h).at(z), if (front) u else 1f - u, p.y / h, color)
         }
-        // The outline is clockwise on screen: reversed for a front face, as it is for one facing away.
-        for (i in 1 until outline.size - 1) {
-            if (front) idx[group].add(base, base + i + 1, base + i) else idx[group].add(base, base + i, base + i + 1)
+        // The triangles run clockwise on screen, as the outline: reversed for a front face, as-is for one facing away.
+        val tri = Outline.triangulate(outline)
+        for (i in tri.indices step 3) {
+            val a = base + tri[i]; val b = base + tri[i + 1]; val c = base + tri[i + 2]
+            if (front) idx[group].add(a, c, b) else idx[group].add(a, b, c)
         }
     }
 

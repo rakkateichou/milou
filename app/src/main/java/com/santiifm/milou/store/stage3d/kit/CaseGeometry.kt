@@ -136,29 +136,6 @@ class CaseGeometry(val format: KitFormat, val px: Float, val mz: Float = 1f) {
         }
     }
 
-    /**
-     * d-kit.css `.d3-fl-edge`: the fill's edge, a 2 dp accent line just under the fill line [lineY] with a soft glow
-     * under it (the glow above is cut off with the grey part), across [left]..[right] of a face [faceW] x [faceH] (CSS
-     * y from its top, the face centred on the origin), never below the print's [bottom]: at progress 0 the line is at
-     * the bottom and nothing shows.
-     */
-    fun fillEdge(left: Float, right: Float, bottom: Float, lineY: Float, faceW: Float, faceH: Float): MeshData = MeshData().apply {
-        val accent = linearRgba(EDGE_ARGB)
-        val glow = linearRgba(EDGE_ARGB, 0.55f)
-        val clear = linearRgba(EDGE_ARGB, 0f)
-        fun y(css: Float) = faceH / 2 - css
-        val x0 = left - faceW / 2; val x1 = right - faceW / 2
-        val lineEnd = minOf(lineY + EDGE_LINE, bottom)
-        if (lineEnd - lineY < 0.05f) return@apply
-        quad(0, V3(x0, y(lineY), 0f), V3(x1, y(lineY), 0f), V3(x1, y(lineEnd), 0f), V3(x0, y(lineEnd), 0f), color = accent)
-        val glowEnd = minOf(lineEnd + EDGE_GLOW, bottom)
-        if (glowEnd - lineEnd < 0.05f) return@apply
-        // The glow fades over EDGE_GLOW dp; cut short by the print's bottom, it stops at the colour it has there.
-        val k = (glowEnd - lineEnd) / EDGE_GLOW
-        val end = FloatArray(4) { i -> glow[i] + (clear[i] - glow[i]) * k }
-        quad(0, V3(x0, y(lineEnd), 0f), V3(x1, y(lineEnd), 0f), V3(x1, y(glowEnd), 0f), V3(x0, y(glowEnd), 0f), color = glow, bottom = end)
-    }
-
     /** The cover's fill edge at [progress], in the cover print's own frame. */
     fun coverEdge(progress: Float): MeshData {
         val r = coverRect()
@@ -175,25 +152,10 @@ class CaseGeometry(val format: KitFormat, val px: Float, val mz: Float = 1f) {
     // ---- the focus rings ----
 
     /**
-     * The focus ring around a [fw] x [fh] face with corners [r] (d-kit.js `halo`, d-kit.css `.d3-halo`): a 2.2 dp
-     * white line [haloGap] outside the outline with dark keylines on both sides (so it shows on white plastic) and a
-     * soft glow fading outward. Facing +z, centred on the origin.
+     * The focus ring around a [fw] x [fh] face with corners [r] (d-kit.js `halo`, d-kit.css `.d3-halo`), its gap from
+     * the case's height: see [rectRing].
      */
-    fun focusRing(fw: Float, fh: Float, r: Float): MeshData {
-        val gap = haloGap(h)
-        fun ring(off: Float) = Outline.roundedRect(fw + 2 * off, fh + 2 * off, ringRadius(r, off, gap), seg = 5)
-            .map { P2(it.x - off, it.y - off) }
-        val key = floatArrayOf(0f, 0f, 0f, 0.5f)
-        val white = floatArrayOf(1f, 1f, 1f, 1f)
-        val glow = floatArrayOf(1f, 1f, 1f, 0.3f)
-        val clear = floatArrayOf(1f, 1f, 1f, 0f)
-        return MeshData().apply {
-            band(0, ring(gap), ring(gap - 1.2f), fw, fh, 0f, key, key)
-            band(0, ring(gap + HALO_LINE), ring(gap), fw, fh, 0f, white, white)
-            band(0, ring(gap + HALO_LINE + 1.4f), ring(gap + HALO_LINE), fw, fh, 0f, key, key)
-            band(0, ring(gap + HALO_LINE + 7f), ring(gap + HALO_LINE + 1.4f), fw, fh, -0.01f, clear, glow)
-        }
-    }
+    fun focusRing(fw: Float, fh: Float, r: Float): MeshData = rectRing(fw, fh, r, haloGap(h))
 
     // ---- the spine's download veil ----
 
@@ -361,6 +323,55 @@ class CaseGeometry(val format: KitFormat, val px: Float, val mz: Float = 1f) {
         const val EDGE_ARGB = 0xFFFFB547.toInt()
         const val EDGE_LINE = 2f
         const val EDGE_GLOW = 5f
+
+        /**
+         * d-kit.css `.d3-fl-edge`: the fill's edge, a 2 dp accent line just under the fill line [lineY] with a soft glow
+         * under it (the glow above is cut off with the grey part), across [left]..[right] of a face [faceW] x [faceH] (CSS
+         * y from its top, the face centred on the origin), never below the print's [bottom]: at progress 0 the line is at
+         * the bottom and nothing shows.
+         */
+        fun fillEdge(left: Float, right: Float, bottom: Float, lineY: Float, faceW: Float, faceH: Float): MeshData = MeshData().apply {
+            val accent = linearRgba(EDGE_ARGB)
+            val glow = linearRgba(EDGE_ARGB, 0.55f)
+            val clear = linearRgba(EDGE_ARGB, 0f)
+            fun y(css: Float) = faceH / 2 - css
+            val x0 = left - faceW / 2; val x1 = right - faceW / 2
+            val lineEnd = minOf(lineY + EDGE_LINE, bottom)
+            if (lineEnd - lineY < 0.05f) return@apply
+            quad(0, V3(x0, y(lineY), 0f), V3(x1, y(lineY), 0f), V3(x1, y(lineEnd), 0f), V3(x0, y(lineEnd), 0f), color = accent)
+            val glowEnd = minOf(lineEnd + EDGE_GLOW, bottom)
+            if (glowEnd - lineEnd < 0.05f) return@apply
+            // The glow fades over EDGE_GLOW dp; cut short by the print's bottom, it stops at the colour it has there.
+            val k = (glowEnd - lineEnd) / EDGE_GLOW
+            val end = FloatArray(4) { i -> glow[i] + (clear[i] - glow[i]) * k }
+            quad(0, V3(x0, y(lineEnd), 0f), V3(x1, y(lineEnd), 0f), V3(x1, y(glowEnd), 0f), V3(x0, y(glowEnd), 0f), color = glow, bottom = end)
+        }
+
+        /**
+         * A focus ring around a [fw] x [fh] face with corners [r], [gap] dp out (d-kit.js `halo` with no outline: a
+         * rounded rectangle). Facing +z, centred on the origin.
+         */
+        fun rectRing(fw: Float, fh: Float, r: Float, gap: Float): MeshData = ringMesh(fw, fh, gap) { off ->
+            Outline.roundedRect(fw + 2 * off, fh + 2 * off, ringRadius(r, off, gap), seg = 5).map { P2(it.x - off, it.y - off) }
+        }
+
+        /**
+         * d-kit.css `.d3-halo`: a 2.2 dp white line [gap] dp outside a [fw] x [fh] face's outline, with dark keylines on
+         * both sides (so it shows on white plastic) and a soft glow fading outward. [ring] gives the outline [off] dp out,
+         * in the face's frame (CSS-style, from its top left). Facing +z, centred on the origin.
+         */
+        fun ringMesh(fw: Float, fh: Float, gap: Float, ring: (Float) -> List<P2>): MeshData {
+            val key = floatArrayOf(0f, 0f, 0f, 0.5f)
+            val white = floatArrayOf(1f, 1f, 1f, 1f)
+            val glow = floatArrayOf(1f, 1f, 1f, 0.3f)
+            val clear = floatArrayOf(1f, 1f, 1f, 0f)
+            return MeshData().apply {
+                band(0, ring(gap), ring(gap - 1.2f), fw, fh, 0f, key, key)
+                band(0, ring(gap + HALO_LINE), ring(gap), fw, fh, 0f, white, white)
+                band(0, ring(gap + HALO_LINE + 1.4f), ring(gap + HALO_LINE), fw, fh, 0f, key, key)
+                band(0, ring(gap + HALO_LINE + 7f), ring(gap + HALO_LINE + 1.4f), fw, fh, -0.01f, clear, glow)
+            }
+        }
 
         /** d-kit.js `halo`: the white line's width, and its gap from a face [faceH] tall. */
         const val HALO_LINE = 2.2f

@@ -4,18 +4,21 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import com.santiifm.milou.store.stage3d.CardKind
 import com.santiifm.milou.store.stage3d.DiscData
+import com.santiifm.milou.store.stage3d.GameObject3d
 import com.santiifm.milou.store.stage3d.KitFormats
 import com.santiifm.milou.store.stage3d.ObjectPrints
 import com.santiifm.milou.store.stage3d.PrintKind
 import com.santiifm.milou.store.stage3d.PrintShop
 import com.santiifm.milou.store.stage3d.Tones
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import kotlin.math.abs
 
 /**
  * The kit's prints, drawn with the real Canvas (Robolectric's native graphics): each puts its parts where d-kit.css
@@ -138,11 +141,124 @@ class KitPrintsTest {
                     facts = BackFacts("Game - Subtitle", "Action", 2001), shot = if (a != null) art else null)
                 assertEquals("${f.key} tier $tier", keys.toSet(), out.keys)
                 for ((k, bmp) in out) assertTrue("${f.key} ${k.kind}", bmp.width > 0 && bmp.height > 0)
+                if (f.cart != null) {
+                    // A cartridge's label has the label's shape, its face and back the outline's bounds.
+                    val g = CartridgeGeometry(f, px)
+                    val label = out.entries.first { it.key.kind == PrintKind.LABEL }.value
+                    assertEquals("${f.key} label aspect", g.labelSize()[0] / g.labelSize()[1], label.width.toFloat() / label.height, 0.05f)
+                    val face = out.entries.first { it.key.kind == PrintKind.CART_FACE }.value
+                    assertEquals("${f.key} face aspect", f.w / f.h, face.width.toFloat() / face.height, 0.05f)
+                    val end = out.entries.first { it.key.kind == PrintKind.SPINE }.value
+                    assertEquals("${f.key} end label aspect", g.endLabelSize()!![0] / g.endLabelSize()!![1], end.width.toFloat() / end.height, 0.05f)
+                    continue
+                }
                 // A jewel case's spine print covers its side; the cover print has the cover's shape.
                 val cover = out.entries.first { it.key.kind == PrintKind.COVER }.value
                 val r = CaseGeometry(f, px).coverRect()
                 assertEquals("${f.key} cover aspect", r[2] / r[3], cover.width.toFloat() / cover.height, 0.05f)
             }
         }
+    }
+
+    // ---- cartridges ----
+
+    @Test
+    fun `a cartridge's face has the recess round the label, the ridges and the step`() {
+        val f = KitFormats.SNES
+        val k = f.cart!!
+        val b = CartridgePrints.face(f, 540, 420)
+        val mm = 540f / f.w
+        // The shell lit from above: the top lighter than the middle, the bottom darker.
+        // (The middle between the label's recess, 67 mm down, and the step at 80.)
+        val top = lum(b.getPixel(270, 1)); val mid = lum(b.getPixel(270, (74 * mm).toInt())); val bottom = lum(b.getPixel(270, 418))
+        assertTrue("top $top vs middle $mid", top > mid)
+        assertTrue("bottom $bottom vs middle $mid", bottom < mid)
+        // The recess under the label: the shell 22 % darker.
+        val l = k.label
+        val rec = b.getPixel(((l[0] + l[2] / 2) * mm).toInt(), ((l[1] + l[3] / 2) * mm).toInt())
+        assertEquals(lum(GameObject3d.mixBlack(f.shell, 0.22f)), lum(rec), 3f)
+        // The left ridges run up and down: along a row across them dark and light lines alternate, more than 3 of each.
+        val g = k.ridges.first()
+        val y = ((g.y + g.h / 2) * mm).toInt()
+        val row = (((g.x) * mm).toInt() until ((g.x + g.w) * mm).toInt()).map { lum(b.getPixel(it, y)) }
+        val changes = row.zipWithNext().count { (a, c) -> abs(a - c) > 12f }
+        assertTrue("ridge lines across: $changes", changes >= 6)
+        // ... and not along a column (lines up and down are each one colour along their length).
+        val col = (((g.y + 2) * mm).toInt() until ((g.y + g.h - 2) * mm).toInt()).map { lum(b.getPixel(((g.x + 1) * mm).toInt(), it)) }
+        assertTrue(col.max() - col.min() < 6f)
+        // The step: a shade line across at 80 mm.
+        val step = (k.step!! * mm).toInt()
+        assertTrue(lum(b.getPixel(270, step)) < lum(b.getPixel(270, step - 6)) - 5f)
+        // Where nothing is moulded, the shell itself (between the ridges and the label's recess).
+        val plain = b.getPixel(((l[0] - 2.5f) * mm).toInt(), (40 * mm).toInt())
+        assertEquals(lum(f.shell), lum(plain), 6f)
+    }
+
+    @Test
+    fun `a cartridge's back prints its ridges as seen from behind`() {
+        // d-kit.js mirror(): a patch given at x (as seen from the front) prints at w - x - its width on the back. Every
+        // format's own back ridges are centred, so a lopsided patch shows it: 10 mm wide, 5 mm from the left edge.
+        val f = KitFormats.SNES
+        val w = 540; val h = 420
+        val mm = w / f.w
+        val patch = Ridges(5f, 60f, 10f, 30f, vertical = true)
+        val b = CartridgePrints.back(f, w, h, listOf(patch))
+        val y = (75f * mm).toInt()
+        fun ridged(x0: Float) = ((x0 * mm).toInt() until ((x0 + 9f) * mm).toInt()).map { lum(b.getPixel(it, y)) }
+            .zipWithNext().count { (a, c) -> abs(a - c) > 12f } >= 4
+        assertTrue("printed at 135 - 5 - 10 = 120 mm", ridged(120.5f))
+        assertFalse("not where it is seen from the front", ridged(5.5f))
+        // The format's own back ridges: the SNES's band across the top (14..121 mm, 8..26 mm), lines across.
+        val own = CartridgePrints.back(f, w, h)
+        val col = ((8f * mm).toInt() until (26f * mm).toInt()).map { lum(own.getPixel(w / 2, it)) }
+        assertTrue(col.zipWithNext().count { (a, c) -> abs(a - c) > 12f } >= 6)
+        // The face's ridges (up and down at 5..14 mm) are not on the back.
+        val row = ((5.5f * mm).toInt() until (13.5f * mm).toInt()).map { lum(own.getPixel(it, (40f * mm).toInt())) }
+        assertTrue(row.max() - row.min() < 6f)
+    }
+
+    @Test
+    fun `a cartridge's label is the art cropped with its sheen, grey while it downloads, the title without art`() {
+        val f = KitFormats.SNES
+        val art = solid(0xFF3060A0.toInt(), 200, 280)
+        val c = CartridgePrints.label(art, "Game", f, tones, 388, 240, 4f, grey = false)
+        // The sheen lights the top left a little; the bottom right is the art itself.
+        assertEquals(0xFF3060A0.toInt(), c.getPixel(380, 232))
+        assertTrue(lum(c.getPixel(2, 2)) > lum(0xFF3060A0.toInt()) + 5f)
+        val g = CartridgePrints.label(art, "Game", f, tones, 388, 240, 4f, grey = true)
+        val p = g.getPixel(380, 232)
+        assertEquals("grey", Color.red(p), Color.green(p)); assertEquals(Color.green(p), Color.blue(p))
+        assertTrue(lum(p) < lum(0xFF3060A0.toInt()))
+        // No art: the game's colour, the title in white in the middle.
+        val ph = CartridgePrints.label(null, "Game", f, tones, 388, 240, 4f, grey = false)
+        val centre = (180 until 208).flatMap { x -> (100 until 140).map { y -> ph.getPixel(x, y) } }
+        assertTrue("white title", centre.any { lum(it) > 240f })
+        assertTrue("no title at the edge", (0 until 240).none { lum(ph.getPixel(386, it)) > 240f })
+    }
+
+    @Test
+    fun `the end label is the game's colour across, its title reading down the middle`() {
+        val b = CartridgePrints.endLabel("A Long Game Title", tones, 80, 400, 20f)
+        // The gradient: the edges darker (spine2), the middle lighter (spineHi).
+        assertTrue(lum(b.getPixel(1, 2)) < lum(b.getPixel(40, 2)))
+        // The title in the middle third along the label, white, centred across.
+        assertTrue((150 until 250).any { y -> lum(b.getPixel(40, y)) > 240f })
+        assertTrue((0 until 400).none { y -> lum(b.getPixel(2, y)) > 240f })
+    }
+
+    @Test
+    fun `the sticker prints the title, the region when known, and the mark at its foot`() {
+        val w = 252; val h = 136; val dpPx = 4f
+        val with = CartridgePrints.sticker("A Game", "USA", w, h, dpPx, 34f)
+        val without = CartridgePrints.sticker("A Game", null, w, h, dpPx, 34f)
+        assertEquals(CartridgePrints.STICKER, with.getPixel(w - 2, 2))
+        val em = (34f * 0.16f).coerceIn(2f, 12f) * dpPx
+        // The mark: the store's accent at its foot, .7 em in.
+        val mx = (0.7f * em + em / 2).toInt(); val my = (h - 0.55f * em - em * 0.1f).toInt()
+        assertEquals(PrintShop.ACCENT, with.getPixel(mx, my))
+        // The region's grey line under the title: in one, not the other.
+        fun greyInk(b: Bitmap) = (0 until w).flatMap { x -> (0 until h).map { y -> b.getPixel(x, y) } }
+            .count { Color.red(it) in 70..110 && Color.red(it) == Color.green(it) }
+        assertTrue(greyInk(with) > greyInk(without) + 10)
     }
 }

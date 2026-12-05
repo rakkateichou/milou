@@ -1,15 +1,14 @@
 package com.santiifm.milou.store.stage3d
 
-import com.google.android.filament.EntityManager
-import com.google.android.filament.MaterialInstance
 import com.google.android.filament.RenderableManager
 import com.google.android.filament.Texture
 import com.santiifm.milou.store.stage3d.kit.CaseGeometry
 import com.santiifm.milou.store.stage3d.kit.ProgressRing
 
 /**
- * One game as its physical object on a screen (d-kit.js `Obj`): a keep or jewel case with its medium (a disc, the
- * UMD, a game card), built from [CaseGeometry] and dressed in the prints of [ObjectPrints].
+ * A game as a case (d-kit.js `Obj` for keep and jewel cases): a keep or jewel case with its medium (a disc, the UMD,
+ * a game card), built from [CaseGeometry] and dressed in the prints of [ObjectPrints]. [KitObject3d] has what every
+ * object shares (the motion, the contact shadow, the prints it holds).
  *
  * Entities (meshes per object; prints shared through [Store3dCore.prints]):
  * ```
@@ -26,69 +25,25 @@ import com.santiifm.milou.store.stage3d.kit.ProgressRing
  *                                                                    its disc spinning behind the window), or the card
  *                                                                    (body, face split by the fill, fill edge); the
  *                                                                    progress rings (do not spin)
- *                        -> contact shadow (stays on the shelf, spreads and fades as the pose lifts)
+ *                        -> contact shadow ([KitObject3d])
  * ```
  * (*) built the first time the object opens or turns round (d-kit.js tier 2, [ensureFull]); drawn only while d-kit
  * would draw them ([RigPose.interior], [RigPose.mediumShown]).
- *
- * CSS to world: y flips, so translateY, rotateX and rotateZ change sign; rotateY keeps it.
  *
  * [set] changes the look (the [CaseRig] picks the motion); [advance] writes the frame's transforms; [attach] shows a
  * print once it is on the GPU (until then the slot shows a plain colour). Main thread only.
  */
 class GameObject3d(
-    private val screen: ScreenRenderer,
-    val gameId: String,
-    val title: String,
-    val format: KitFormat,
-    /** dp per mm. */
-    val px: Float,
-    val tones: Tones,
-    /** The medium is built this many times larger (a page that zooms it gets sharp prints); the rig scales it back. */
-    val mz: Float = 1f,
-) : Animated {
-    private val core = screen.core
-    private val engine = core.engine
-    private val em = EntityManager.get()
-    private val tm = engine.transformManager
-    private val rm = engine.renderableManager
-    private val scene = screen.scene
-
-    val rig = CaseRig(format, px, mz)
+    screen: ScreenRenderer,
+    gameId: String,
+    title: String,
+    format: KitFormat,
+    px: Float,
+    tones: Tones,
+    mz: Float = 1f,
+) : KitObject3d(screen, gameId, title, format, px, tones, mz) {
     val geo = CaseGeometry(format, px, mz)
-    val w = rig.w
-    val h = rig.h
-    val d = rig.d
     private val jewel = format.kind == ObjectKind.JEWEL
-
-    /**
-     * Called once, when the object first needs more than its front (it opens, or turns round): the caller loads the
-     * full set of prints ([ObjectPrints.keys] with full = true).
-     */
-    var onNeedFull: (() -> Unit)? = null
-
-    /** Whether the inside, the back's print, the lid's inside and the medium are built (d-kit.js tier 2). */
-    var full = false
-        private set
-
-    private val entities = ArrayList<Int>()
-    private val materials = ArrayList<MaterialInstance>()
-    private val meshes = ArrayList<GpuMesh>()
-    private fun mi(m: MaterialInstance) = m.also { materials += it }
-    private fun upload(m: MeshData) = GpuMesh.upload(engine, m).also { meshes += it }
-
-    private fun node(parent: Int?, at: Mat4 = Mat4()): Int {
-        val e = em.create()
-        entities += e
-        if (parent == null) tm.create(e) else tm.create(e, tm.getInstance(parent), at.m)
-        return e
-    }
-
-    /** Makes [e] show [mesh] with [mats] and puts it in the scene. */
-    private fun show(e: Int, mesh: GpuMesh, mats: Map<Int, MaterialInstance>, blended: Boolean = false, shadows: Boolean = !blended) {
-        mesh.renderable(engine, e, mats, blended, shadows)
-        scene.addEntity(e)
-    }
 
     // ---- materials (all made up front: cheap uniform blocks; a print only sets its map) ----
 
@@ -102,7 +57,6 @@ class GameObject3d(
     private val greyMi = mi(core.material(Store3dCore.Finish.GLOSSY_SLEEVE, core.white, linearRgba(0xFF2A2A2E.toInt())))
     private val edgeMi = mi(core.material(Store3dCore.Finish.UNLIT_FADE, null))
     private val veilMi = mi(core.material(Store3dCore.Finish.UNLIT_FADE, null, VEIL))
-    private val shadowMi = mi(core.material(Store3dCore.Finish.UNLIT_FADE, core.contactShadow, floatArrayOf(0f, 0f, 0f, 0.9f)))
     private val ringFMi = mi(core.material(Store3dCore.Finish.UNLIT_FADE, null))
     private val ringSMi = mi(core.material(Store3dCore.Finish.UNLIT_FADE, null))
     private val lidMi = mi(core.material(Store3dCore.Finish.GLOSSY_SLEEVE, core.white, linearRgba(tones.back)))
@@ -130,8 +84,6 @@ class GameObject3d(
 
     // ---- entities ----
 
-    val root = node(null)
-    private val pose = node(root)
     private val tray = node(pose)
     private val lid = node(pose, Mat4().translate(-w / 2, 0f, d / 2))
     private val plate = node(lid, Mat4().translate(w / 2, 0f, 0f))
@@ -141,7 +93,6 @@ class GameObject3d(
     private val ringF = node(lid, Mat4().translate(w / 2, 0f, 1.4f))
     private val ringS = node(pose, Mat4().translate(-w / 2 - 1f, 0f, 0f).rotateY(-90f))
     private val veil = node(pose)
-    private val shadow = node(root)
 
     // Built by ensureFull().
     private var interior = 0
@@ -155,29 +106,16 @@ class GameObject3d(
     private val mediumParts = ArrayList<Int>()
     private val rings = ArrayList<Ring>()
 
-    private var coverMesh: GpuMesh? = null
-    private var coverEdgeMesh: GpuMesh? = null
-    private var cardFaceMesh: GpuMesh? = null
-    private var cardEdgeMesh: GpuMesh? = null
     private var coverTexture: Texture? = null
     private var mshTexture = false
 
-    private val held = ArrayList<PrintKey>()
     private val frame = RigPose()
-    private val m = Mat4()
     private var look = ObjLook()
     private var fill: Float? = null
-    private var shadowDepth = 0f
 
-    // What is drawn now (layer masks), so a frame only touches what changed.
-    private val visible = HashMap<Int, Boolean>()
     private var interiorOn = false
     private var mediumOn = false
     private var mshOn = false
-
-    /** Set by [destroy]: prints that arrive later are not shown (and not held). */
-    var destroyed = false
-        private set
 
     init {
         show(tray, upload(geo.exterior()), mapOf(
@@ -195,54 +133,30 @@ class GameObject3d(
         // The spine's download veil (scaled to the part still to download by set()).
         show(veil, upload(geo.veil()), mapOf(0 to veilMi), blended = true)
         setVisible(veil, false)
-
-        // The contact shadow, lying on the shelf under the object.
-        val sw = w * 1.34f
-        val sd = d + maxOf(18f, minOf(w, h) * 0.5f)
-        shadowDepth = sd
-        show(shadow, upload(MeshData().apply {
-            quad(0, V3(-sw / 2, sd / 2, 0f), V3(sw / 2, sd / 2, 0f), V3(sw / 2, -sd / 2, 0f), V3(-sw / 2, -sd / 2, 0f))
-        }), mapOf(0 to shadowMi), blended = true)
-        screen.add(this)
+        register()
     }
 
     /** The cover split at the download fill line ([progress] null: no download, all colour), and its fill edge. */
     private fun buildCover(progress: Float?) {
-        coverMesh = rebuild(cover, coverMesh, geo.cover(progress), mapOf(CaseGeometry.G_GREY to greyMi, CaseGeometry.G_COLOUR to coverMi))
-        coverEdgeMesh = rebuild(coverEdge, coverEdgeMesh, if (progress == null) MeshData() else geo.coverEdge(progress),
-            mapOf(0 to edgeMi), blended = true)
+        rebuild(cover, geo.cover(progress), mapOf(CaseGeometry.G_GREY to greyMi, CaseGeometry.G_COLOUR to coverMi))
+        rebuild(coverEdge, if (progress == null) MeshData() else geo.coverEdge(progress), mapOf(0 to edgeMi), blended = true)
     }
 
     /** The card's face split at its label's fill line, and the label's fill edge (once the card is built). */
     private fun buildCardFace(progress: Float?) {
         if (cardFace == 0) return
-        cardFaceMesh = rebuild(cardFace, cardFaceMesh, geo.cardFace(progress),
-            mapOf(CaseGeometry.G_GREY to labelGreyMi, CaseGeometry.G_COLOUR to labelMi), shadows = false)
-        cardEdgeMesh = rebuild(cardEdge, cardEdgeMesh, if (progress == null) MeshData() else geo.cardEdge(progress),
-            mapOf(0 to edgeMi), blended = true)
+        rebuild(cardFace, geo.cardFace(progress), mapOf(CaseGeometry.G_GREY to labelGreyMi, CaseGeometry.G_COLOUR to labelMi), shadows = false)
+        rebuild(cardEdge, if (progress == null) MeshData() else geo.cardEdge(progress), mapOf(0 to edgeMi), blended = true)
         // A rebuilt renderable comes back drawn: it follows the medium's visibility.
-        visible.remove(cardFace); visible.remove(cardEdge)
         setVisible(cardFace, mediumOn)
         setVisible(cardEdge, mediumOn)
-    }
-
-    /** Replaces [e]'s renderable with [mesh] (none when it is empty); returns the new GPU mesh. */
-    private fun rebuild(e: Int, old: GpuMesh?, mesh: MeshData, mats: Map<Int, MaterialInstance>, blended: Boolean = false, shadows: Boolean = !blended): GpuMesh? {
-        scene.removeEntity(e)
-        if (rm.hasComponent(e)) rm.destroy(e)
-        old?.destroy(engine)
-        visible.remove(e)
-        if (mesh.vertexCount == 0) return null
-        val gm = GpuMesh.upload(engine, mesh)
-        show(e, gm, mats, blended, shadows)
-        return gm
     }
 
     /**
      * Builds what only an open or turned object shows (d-kit.js `buildCaseFull`): the inside of the tray and of the
      * lid, the medium's shadow on the floor, and the medium with its progress rings. Once; asks for the full prints.
      */
-    fun ensureFull() {
+    override fun ensureFull() {
         if (full || destroyed) return
         full = true
         if (format.kind != ObjectKind.CART) {
@@ -343,15 +257,7 @@ class GameObject3d(
         rings.forEach { it.update(p, dl && mediumOn) }
     }
 
-    /** Where the object stands: its bottom left at stage ([x], [line]) dp (CSS, y down), [z] dp toward the viewer. */
-    fun placeAt(x: Float, line: Float, z: Float) {
-        // A hair above the plank, so no face of the object crosses the plank's top (dir-d.js `top = -h - 1`).
-        tm.setTransform(tm.getInstance(root), Mat4().translate(x + w / 2, -(line - 1f - h / 2), z).m)
-        screen.invalidate()
-    }
-
-    /** d-kit.js `set()`: the object takes [look] now ([instant]: no motion). */
-    fun set(look: ObjLook, nowNanos: Long = System.nanoTime(), instant: Boolean = false) {
+    override fun set(look: ObjLook, nowNanos: Long, instant: Boolean) {
         this.look = look
         // d-kit.js tierNow(): open or turned objects need everything.
         if (look.state == ObjState.OPEN || look.turn % 360f != 0f) ensureFull()
@@ -378,19 +284,8 @@ class GameObject3d(
         screen.requestFrame()
     }
 
-    /**
-     * Shows a print that is in [Store3dCore.prints] under [key] (one more reference to it, released by [destroy]).
-     * Shared prints (a tray's floor, a disc's data side...) are attached the same way.
-     */
-    fun attach(key: PrintKey) {
-        if (destroyed || key in held) return
-        val tex = core.prints.peek(key) ?: return
-        core.prints.acquire(key) { error("not reached") }
-        held += key
-        fun map(mi: MaterialInstance) {
-            mi.setParameter("baseColorMap", tex, core.printSampler)
-            mi.setParameter("baseColorFactor", 1f, 1f, 1f, 1f)
-        }
+    override fun map(key: PrintKey, tex: Texture) {
+        fun map(mi: com.google.android.filament.MaterialInstance) = printOn(mi, tex)
         when (key.kind) {
             PrintKind.COVER -> { coverTexture = tex; map(coverMi) }
             PrintKind.COVER_GREY -> map(greyMi)
@@ -408,15 +303,15 @@ class GameObject3d(
                 mshMi.setParameter("baseColorMap", tex, core.printSampler)
                 mshTexture = true
             }
+            // A cartridge's own prints: never on a case.
+            PrintKind.CART_FACE, PrintKind.CART_BACK -> Unit
         }
-        screen.invalidate()
     }
 
     override fun advance(frameTimeNanos: Long): Boolean {
         val moving = rig.sample(frameTimeNanos, frame)
         val p = frame
-        tm.setTransform(tm.getInstance(pose),
-            m.identity().translate(p.tx, -p.ty, p.tz).rotateX(-p.rx).rotateY(p.ry).rotateZ(-p.rz).m)
+        placePose(p)
         tm.setTransform(tm.getInstance(lid), m.identity().translate(-w / 2, 0f, d / 2).rotateY(p.lid).m)
         if (full) {
             if (medium != 0) {
@@ -442,44 +337,12 @@ class GameObject3d(
                 if (on != mshOn) { mshOn = on; setVisible(msh, on) }
             }
         }
-        // The shadow stays on the shelf, under the object, toward the viewer as it lifts; it turns with the pose.
-        tm.setTransform(tm.getInstance(shadow),
-            m.identity().translate(0f, -(h / 2 - 0.6f), p.tz + shadowDepth * 0.16f).rotateY(p.ry).rotateX(-90f)
-                .scale(p.shadowScale, p.shadowScale, 1f).m)
-        shadowMi.setParameter("baseColorFactor", 0f, 0f, 0f, p.shadowOpacity)
+        placeShadow(p)
         ringFMi.setParameter("baseColorFactor", 1f, 1f, 1f, p.ringFront)
         ringSMi.setParameter("baseColorFactor", 1f, 1f, 1f, p.ringSpine)
         setVisible(ringF, p.ringFront > 0f)
         setVisible(ringS, p.ringSpine > 0f)
         return moving
-    }
-
-    private fun setVisible(e: Int, on: Boolean) {
-        if (e == 0 || !rm.hasComponent(e) || visible[e] == on) return
-        visible[e] = on
-        rm.setLayerMask(rm.getInstance(e), 0xFF, if (on) 0xFF else 0)
-    }
-
-    fun destroy() {
-        if (destroyed) return
-        destroyed = true
-        screen.remove(this)
-        for (e in entities) {
-            scene.removeEntity(e)
-            if (rm.hasComponent(e)) rm.destroy(e)
-            if (tm.hasComponent(e)) tm.destroy(e)
-            em.destroy(e)
-        }
-        entities.clear()
-        materials.forEach { engine.destroyMaterialInstance(it) }
-        materials.clear()
-        meshes.forEach { it.destroy(engine) }
-        meshes.clear()
-        listOfNotNull(coverMesh, coverEdgeMesh, cardFaceMesh, cardEdgeMesh).forEach { it.destroy(engine) }
-        coverMesh = null; coverEdgeMesh = null; cardFaceMesh = null; cardEdgeMesh = null
-        held.forEach { core.prints.release(it) }
-        held.clear()
-        screen.invalidate()
     }
 
     companion object {

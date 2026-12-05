@@ -150,11 +150,21 @@ of a soft box for the gloss. The back prints only the facts the data has. `store
 cover's vivid and average colours (as the mockup's scripts/images.py) and keeps them in `cover-colors.tsv` in the
 app's files dir, so there is no database change.
 
+The cartridges (`store/stage3d/kit/Cartridge*.kt`): SNES, NES, N64, Mega Drive, GBA (the mockup's), and the Game
+Boy, Game Boy Color and Master System (sizes from Wikipedia and ConsoleMods, faces and crops a first drawing,
+unverified). A cartridge is its outline extruded (concave ones too: the GBA's and the Game Boy's notches are
+triangulated by ear clipping), with the format's face and back prints (shell light, the label's recess, grip ridges,
+the step) shared by every game of the format, and the game's label (the box art cropped for the format, filling with
+the download), end label on the left wall and sticker on the back. It opens by lifting toward the viewer and turning
+(640 ms); its focus ring follows the outline.
+
 The dev build has a kit viewer (no launcher entry): `adb shell am start -n
 com.santiifm.milou.dev/com.santiifm.milou.store.stage3d.KitViewerActivity`. The top screen shows the mockup's PSP shelf
-(for a 1:1 overlay with its screenshot) and a plank with one game of every other case format; the bottom screen the
-turntable (drag it) and the controls. Controller: D-pad left/right selects, A focuses and opens, B closes, X spine,
-Y steps a download, L1/R1 turn the turntable.
+(for a 1:1 overlay with its screenshot) and a plank with one game of every other case format; L2/R2 (or the set
+button) switch to the cartridges: the mockup's SNES shelf (as in its screenshot, with libretro's box art) and a plank
+with one of every other cartridge at the mixed shelf's sizes. The bottom screen has the turntable (drag it) and the
+controls. Controller: D-pad left/right selects, A focuses and opens, B closes, X spine, Y steps a download, L1/R1
+turn the turntable.
 
 ### Database
 

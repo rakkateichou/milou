@@ -1,0 +1,202 @@
+package com.santiifm.milou.store.stage3d
+
+import com.google.android.filament.EntityManager
+import com.google.android.filament.MaterialInstance
+import com.google.android.filament.Texture
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * One game as its physical object on a screen (d-kit.js `Obj`): what every object of the kit shares, whatever it is
+ * ([GameObject3d]: a case and its medium; [com.santiifm.milou.store.stage3d.kit.CartridgeObject3d]: a cartridge). Its
+ * motion ([rig], d-kit.js `set()` / `target()`), its entities with their meshes and materials (made here, freed by
+ * [destroy]), the contact shadow on the shelf, and the prints it shows ([attach]).
+ *
+ * Entities: root (where it stands) -> pose (d-kit.js target(): tx..rz) -> the object's own parts; root -> contact
+ * shadow (stays on the shelf, spreads and fades as the pose lifts).
+ *
+ * CSS to world: y flips, so translateY, rotateX and rotateZ change sign; rotateY keeps it. Main thread only.
+ */
+abstract class KitObject3d(
+    protected val screen: ScreenRenderer,
+    val gameId: String,
+    val title: String,
+    val format: KitFormat,
+    /** dp per mm. */
+    val px: Float,
+    val tones: Tones,
+    /** The medium is built this many times larger (a page that zooms it gets sharp prints); the rig scales it back. */
+    val mz: Float,
+) : Animated {
+    protected val core = screen.core
+    protected val engine = core.engine
+    private val em = EntityManager.get()
+    protected val tm = engine.transformManager
+    protected val rm = engine.renderableManager
+    protected val scene = screen.scene
+
+    val rig = CaseRig(format, px, mz)
+    val w = rig.w
+    val h = rig.h
+    val d = rig.d
+
+    /**
+     * Called once, when the object first needs more than its front (it opens, or turns round): the caller loads the
+     * full set of prints ([ObjectPrints.keys] with full = true).
+     */
+    var onNeedFull: (() -> Unit)? = null
+
+    /** Whether what only an open or turned object shows is built (d-kit.js tier 2). */
+    var full = false
+        protected set
+
+    /** Set by [destroy]: prints that arrive later are not shown (and not held). */
+    var destroyed = false
+        private set
+
+    private val entities = ArrayList<Int>()
+    private val materials = ArrayList<MaterialInstance>()
+    private val meshes = ArrayList<GpuMesh>()
+    private val rebuilt = HashMap<Int, GpuMesh>()
+    private val held = ArrayList<PrintKey>()
+
+    // What is drawn now (layer masks), so a frame only touches what changed.
+    private val visible = HashMap<Int, Boolean>()
+
+    /** A scratch matrix for the frame's transforms. */
+    protected val m = Mat4()
+
+    protected fun mi(x: MaterialInstance) = x.also { materials += it }
+    protected fun upload(x: MeshData) = GpuMesh.upload(engine, x).also { meshes += it }
+
+    protected fun node(parent: Int?, at: Mat4 = Mat4()): Int {
+        val e = em.create()
+        entities += e
+        if (parent == null) tm.create(e) else tm.create(e, tm.getInstance(parent), at.m)
+        return e
+    }
+
+    /** Makes [e] show [mesh] with [mats] and puts it in the scene. */
+    protected fun show(e: Int, mesh: GpuMesh, mats: Map<Int, MaterialInstance>, blended: Boolean = false, shadows: Boolean = !blended) {
+        mesh.renderable(engine, e, mats, blended, shadows)
+        scene.addEntity(e)
+    }
+
+    /**
+     * Replaces [e]'s renderable with [mesh] (none when it is empty): a part rebuilt as it changes (a print split at
+     * the download fill). It comes back drawn.
+     */
+    protected fun rebuild(e: Int, mesh: MeshData, mats: Map<Int, MaterialInstance>, blended: Boolean = false, shadows: Boolean = !blended) {
+        scene.removeEntity(e)
+        if (rm.hasComponent(e)) rm.destroy(e)
+        rebuilt.remove(e)?.destroy(engine)
+        visible.remove(e)
+        if (mesh.vertexCount == 0) return
+        val gm = GpuMesh.upload(engine, mesh)
+        rebuilt[e] = gm
+        show(e, gm, mats, blended, shadows)
+    }
+
+    protected fun setVisible(e: Int, on: Boolean) {
+        if (e == 0 || !rm.hasComponent(e) || visible[e] == on) return
+        visible[e] = on
+        rm.setLayerMask(rm.getInstance(e), 0xFF, if (on) 0xFF else 0)
+    }
+
+    // ---- where it stands, and its contact shadow ----
+
+    val root = node(null)
+    protected val pose = node(root)
+    private val shadow = node(root)
+    private val shadowMi = mi(core.material(Store3dCore.Finish.UNLIT_FADE, core.contactShadow, floatArrayOf(0f, 0f, 0f, 0.9f)))
+    private val shadowDepth = d + max(18f, min(w, h) * 0.5f)
+
+    init {
+        // d-kit.js `build()`: 1.34 x the object's width, its depth plus room to spread, lying on the shelf under it.
+        val sw = w * 1.34f
+        val sd = shadowDepth
+        show(shadow, upload(MeshData().apply {
+            quad(0, V3(-sw / 2, sd / 2, 0f), V3(sw / 2, sd / 2, 0f), V3(sw / 2, -sd / 2, 0f), V3(-sw / 2, -sd / 2, 0f))
+        }), mapOf(0 to shadowMi), blended = true)
+    }
+
+    /** Puts the object on its screen's frame clock: the last line of a subclass's init. */
+    protected fun register() = screen.add(this)
+
+    /** Where the object stands: its bottom left at stage ([x], [line]) dp (CSS, y down), [z] dp toward the viewer. */
+    fun placeAt(x: Float, line: Float, z: Float) {
+        // A hair above the plank, so no face of the object crosses the plank's top (dir-d.js `top = -h - 1`).
+        tm.setTransform(tm.getInstance(root), Mat4().translate(x + w / 2, -(line - 1f - h / 2), z).m)
+        screen.invalidate()
+    }
+
+    /** The frame's pose (d-kit.js `--tx`..`--rz`) on the pose entity. */
+    protected fun placePose(p: RigPose) {
+        tm.setTransform(tm.getInstance(pose), m.identity().translate(p.tx, -p.ty, p.tz).rotateX(-p.rx).rotateY(p.ry).rotateZ(-p.rz).m)
+    }
+
+    /** The shadow stays on the shelf, under the object, toward the viewer as it lifts; it turns with the pose. */
+    protected fun placeShadow(p: RigPose) {
+        tm.setTransform(tm.getInstance(shadow),
+            m.identity().translate(0f, -(h / 2 - 0.6f), p.tz + shadowDepth * 0.16f).rotateY(p.ry).rotateX(-90f)
+                .scale(p.shadowScale, p.shadowScale, 1f).m)
+        shadowMi.setParameter("baseColorFactor", 0f, 0f, 0f, p.shadowOpacity)
+    }
+
+    /** d-kit.js `set()`: the object takes [look] now ([instant]: no motion). */
+    abstract fun set(look: ObjLook, nowNanos: Long = System.nanoTime(), instant: Boolean = false)
+
+    /** Builds what only an open or turned object shows, once, and asks for the full prints ([onNeedFull]). */
+    abstract fun ensureFull()
+
+    /**
+     * Shows a print that is in [Store3dCore.prints] under [key] (one more reference to it, released by [destroy]).
+     * Shared prints (a tray's floor, a cartridge's face...) are attached the same way.
+     */
+    fun attach(key: PrintKey) {
+        if (destroyed || key in held) return
+        val tex = core.prints.peek(key) ?: return
+        core.prints.acquire(key) { error("not reached") }
+        held += key
+        map(key, tex)
+        screen.invalidate()
+    }
+
+    /** Puts [tex], the print [key], on its material. */
+    protected abstract fun map(key: PrintKey, tex: Texture)
+
+    /** [mi] shows [tex] as it is (its colour no longer tinted). */
+    protected fun printOn(mi: MaterialInstance, tex: Texture) {
+        mi.setParameter("baseColorMap", tex, core.printSampler)
+        mi.setParameter("baseColorFactor", 1f, 1f, 1f, 1f)
+    }
+
+    fun destroy() {
+        if (destroyed) return
+        destroyed = true
+        screen.remove(this)
+        for (e in entities) {
+            scene.removeEntity(e)
+            if (rm.hasComponent(e)) rm.destroy(e)
+            if (tm.hasComponent(e)) tm.destroy(e)
+            em.destroy(e)
+        }
+        entities.clear()
+        materials.forEach { engine.destroyMaterialInstance(it) }
+        materials.clear()
+        meshes.forEach { it.destroy(engine) }
+        meshes.clear()
+        rebuilt.values.forEach { it.destroy(engine) }
+        rebuilt.clear()
+        held.forEach { core.prints.release(it) }
+        held.clear()
+        screen.invalidate()
+    }
+
+    companion object {
+        /** Makes the object [format] is: a cartridge, or a case with its medium. */
+        fun make(screen: ScreenRenderer, gameId: String, title: String, format: KitFormat, px: Float, tones: Tones, mz: Float = 1f): KitObject3d =
+            if (format.kind == ObjectKind.CART) com.santiifm.milou.store.stage3d.kit.CartridgeObject3d(screen, gameId, title, format, px, tones)
+            else GameObject3d(screen, gameId, title, format, px, tones, mz)
+    }
+}

@@ -3,6 +3,7 @@ package com.santiifm.milou.store.stage3d
 import android.graphics.Bitmap
 import com.santiifm.milou.store.stage3d.kit.BackFacts
 import com.santiifm.milou.store.stage3d.kit.BackPrint
+import com.santiifm.milou.store.stage3d.kit.CartridgePrints
 import com.santiifm.milou.store.stage3d.kit.CaseGeometry
 import com.santiifm.milou.store.stage3d.kit.CasePrints
 import com.santiifm.milou.store.stage3d.kit.KitShapes
@@ -33,20 +34,34 @@ object ObjectPrints {
         PrintKind.MEDIUM_BACK -> PrintKey("kit:cardback:${(format!!.card ?: CardKind.DS)}", kind, tier)
         PrintKind.HINGE -> PrintKey("kit:hinge", kind, 0)
         PrintKind.SHADOW -> PrintKey("kit:msh", kind, 0)
+        PrintKind.CART_FACE -> PrintKey("kit:cartface:${format!!.key}", kind, tier)
+        PrintKind.CART_BACK -> PrintKey("kit:cartback:${format!!.key}", kind, tier)
         else -> error("$kind is a game's own print")
     }
 
     /**
      * The prints an object of [format] shows at [tier]: the front set (cover, its grey copy, spine; a jewel case's
      * hinge strip), and with [full] what an object that opens or turns round also shows (d-kit.js `tier` 2: the back,
-     * the inside, the medium).
+     * the inside, the medium). A cartridge: its label and grey label, end label and the format's face; with [full]
+     * its sticker and the format's back.
      */
     fun keys(gameId: String, format: KitFormat, tier: Int, full: Boolean = false): List<PrintKey> = buildList {
+        if (format.kind == ObjectKind.CART) {
+            add(PrintKey(gameId, PrintKind.LABEL, tier))
+            add(PrintKey(gameId, PrintKind.LABEL_GREY, tier))
+            add(PrintKey(gameId, PrintKind.SPINE, tier))
+            add(shared(PrintKind.CART_FACE, format, tier))
+            if (full) {
+                add(PrintKey(gameId, PrintKind.BACK, tier))
+                add(shared(PrintKind.CART_BACK, format, tier))
+            }
+            return@buildList
+        }
         add(PrintKey(gameId, PrintKind.COVER, tier))
         add(PrintKey(gameId, PrintKind.COVER_GREY, tier))
         add(PrintKey(gameId, PrintKind.SPINE, tier))
         if (format.kind == ObjectKind.JEWEL) add(shared(PrintKind.HINGE, format, tier))
-        if (!full || format.kind == ObjectKind.CART) return@buildList
+        if (!full) return@buildList
         add(PrintKey(gameId, PrintKind.BACK, tier))
         add(PrintKey(gameId, PrintKind.LID, tier))
         add(shared(PrintKind.FLOOR, format, tier))
@@ -68,7 +83,8 @@ object ObjectPrints {
     /**
      * Draws [keys] for an object [w] x [h] x [d] dp at [px] dp per mm (its medium built [mz] times larger); [art] null
      * gives the placeholders. The back prints only [facts] (nothing when null but the title) and [shot] (an in-game
-     * screenshot) if there is one. Returns a bitmap per key; the caller hands them to [show], which recycles them.
+     * screenshot) if there is one; a cartridge's sticker prints the title and [facts]' region. Returns a bitmap per
+     * key; the caller hands them to [show], which recycles them.
      */
     fun draw(
         keys: List<PrintKey>,
@@ -85,6 +101,7 @@ object ObjectPrints {
         shot: Bitmap? = null,
     ): Map<PrintKey, Bitmap> {
         if (keys.isEmpty()) return emptyMap()
+        if (format.kind == ObjectKind.CART) return CartridgePrints.draw(keys, art, title, format, tones, px, facts?.region)
         val out = LinkedHashMap<PrintKey, Bitmap>()
         val geo = CaseGeometry(format, px, mz)
         val needCover = keys.any { it.kind == PrintKind.COVER || it.kind == PrintKind.COVER_GREY }
@@ -132,6 +149,7 @@ object ObjectPrints {
                 PrintKind.HINGE -> CasePrints.hinge()
                 PrintKind.MEDIUM_BACK -> cardSize(format, SHARED_PX, k.tier).let { CasePrints.cardBack(format.card ?: CardKind.DS, it[0], it[1]) }
                 PrintKind.SHADOW -> CasePrints.mediumShadow()
+                PrintKind.CART_FACE, PrintKind.CART_BACK -> continue
             }
         }
         if (cover != null && PrintKey(keys.first().gameId, PrintKind.COVER, tier) !in keys) cover.recycle()
@@ -147,7 +165,7 @@ object ObjectPrints {
      * Uploads [drawn] into [Store3dCore.prints] (those the pool got meanwhile from another object are dropped) and
      * shows every print of [keys] that is in the pool on [obj]. Main thread.
      */
-    fun show(core: Store3dCore, obj: GameObject3d, keys: List<PrintKey>, drawn: Map<PrintKey, Bitmap>) {
+    fun show(core: Store3dCore, obj: KitObject3d, keys: List<PrintKey>, drawn: Map<PrintKey, Bitmap>) {
         for (k in keys) {
             val bmp = drawn[k]
             if (bmp != null && k !in core.prints) {

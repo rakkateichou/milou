@@ -46,20 +46,27 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Milou r, debug builds only: the 3D kit on the device, before the store uses it (plan #13, #14).
+ * Milou r, debug builds only: the 3D kit on the device, before the store uses it (plan #13, #14, #15).
  *
- * The top screen is the mockup's PSP shelf (shots/gallery/2-psp-shelf-umd-cases.png: same stage, same line, same
- * places, for a 1:1 overlay) and under it a plank with one of every case format (PS1, PS2, GameCube, Dreamcast, Sega
- * CD, DS, 3DS, PS Vita, generic), sized to fit the plank. The bottom screen (a Presentation on
+ * Two sets of games ([KitSet], L2 / R2 or the set button switches; the viewer is rebuilt). The cases: the top screen is
+ * the mockup's PSP shelf (shots/gallery/2-psp-shelf-umd-cases.png: same stage, same line, same places, for a 1:1
+ * overlay) and under it a plank with one of every case format (PS1, PS2, GameCube, Dreamcast, Sega CD, DS, 3DS, PS
+ * Vita, generic), sized to fit the plank. The cartridges: the mockup's SNES shelf on top (as in
+ * shots/gallery/3-snes-shelf-cartridges.png, its places and sizes; libretro's box art, not the mockup's scans), and
+ * under it one of every other cartridge (NES, N64, Mega Drive, GBA, Game Boy, Game Boy Color, Master System) at the
+ * mixed shelf's sizes (d-kit.js `{mix}`), so the small ones stand next to the big ones as on the store's mixed
+ * shelves. The bottom screen (a Presentation on
  * the companion display, or a panel on the right when there is none) has the turntable on a TextureView, on the same
  * Engine, and the controls: state, turn, download, spin, the interrupted open and close, reduced motion, and the
  * frame counters (nothing may count up while nothing moves).
  *
  * Controller: D-pad left/right selects, A focuses and opens, B closes and unfocuses, X spine, Y steps the download,
- * up/down nudges it, L1/R1 turn the turntable, Select queues, Start cycles the spin. Drag the turntable to turn it.
+ * up/down nudges it, L1/R1 turn the turntable, Select queues, Start cycles the spin, L2/R2 (or C) switch the set.
+ * Drag the turntable to turn it.
  */
 class KitViewerActivity : ComponentActivity() {
 
@@ -67,7 +74,9 @@ class KitViewerActivity : ComponentActivity() {
     private lateinit var clock: FrameClock
     private lateinit var top: ScreenRenderer
     private lateinit var topSet: StageSet
-    private val shelf = ArrayList<GameObject3d>()
+    private val shelf = ArrayList<KitObject3d>()
+    private lateinit var set: KitSet
+    private lateinit var items: List<KitItem>
     private val applied = HashMap<Int, ObjLook>()
     private lateinit var model: KitViewerModel
     private lateinit var state: KitViewerState
@@ -102,16 +111,18 @@ class KitViewerActivity : ComponentActivity() {
             .plank(-20f, LINE_TOP, W + 40f)
             .plank(-20f, LINE_BOTTOM, W + 40f)
 
+        set = intent.getStringExtra(EXTRA_SET)?.let { n -> KitSet.entries.firstOrNull { it.name == n } } ?: KitSet.CASES
+        items = itemsOf(set)
+
         // The shelf, laid out like dir-d.js track(): left to right from PX with a 16 dp gap, near the plank's front.
-        // The second row has every case format: its fit box shrinks until the row fits the plank.
-        val centres = FloatArray(ITEMS.size)
-        val rows = IntArray(ITEMS.size)
+        // The second row has every other format: it shrinks until it fits the plank.
+        val centres = FloatArray(items.size)
+        val rows = IntArray(items.size)
         val x = floatArrayOf(PX, PX)
-        val k = floatArrayOf(1f, rowScale(ITEMS.filter { it.row == 1 }.map { KitFormats.of(it.format) }, ROW_W, GAP))
-        ITEMS.forEachIndexed { i, item ->
+        val pxs = pxOf(items, set)
+        items.forEachIndexed { i, item ->
             val format = KitFormats.of(item.format)
-            val px = format.fit(OBJ_W * k[item.row], OBJ_H * k[item.row])
-            val o = GameObject3d(top, item.id, item.title, format, px, tonesOf(item))
+            val o = KitObject3d.make(top, item.id, item.title, format, pxs[i], tonesOf(item))
             // Opened or turned round: the back, the inside and the medium's prints too.
             o.onNeedFull = { loadPrints(o, item, tier = 0, full = true) }
             o.placeAt(x[item.row], if (item.row == 0) LINE_TOP else LINE_BOTTOM, DEPTH / 2 - o.d / 2 - 6f)
@@ -123,7 +134,8 @@ class KitViewerActivity : ComponentActivity() {
         }
         model = KitViewerModel(rows, centres)
         val reduced = Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
-        state = model.initial(selected = 5, progress = mapOf(2 to 0.62f), reduced = reduced)
+        state = if (set == KitSet.CARTS) model.initial(selected = 2, progress = mapOf(7 to 0.62f), reduced = reduced, set = set)
+        else model.initial(selected = 5, progress = mapOf(2 to 0.62f), reduced = reduced, set = set)
         render(instant = true)
     }
 
@@ -159,6 +171,12 @@ class KitViewerActivity : ComponentActivity() {
 
     private fun dispatch(action: KitAction) {
         state = model.reduce(state, action)
+        if (state.set != set) {
+            // The other set: the viewer is rebuilt with it.
+            intent.putExtra(EXTRA_SET, state.set.name)
+            recreate()
+            return
+        }
         render()
     }
 
@@ -204,7 +222,7 @@ class KitViewerActivity : ComponentActivity() {
     private fun tonesOf(item: KitItem, c: CoverColors? = colorKey(item)?.let { colors[it] }): Tones =
         Tones.of(item.id, item.title, c?.vivid, c?.average)
 
-    private fun loadPrints(obj: GameObject3d, item: KitItem, tier: Int, full: Boolean = false) {
+    private fun loadPrints(obj: KitObject3d, item: KitItem, tier: Int, full: Boolean = false) {
         val keys = ObjectPrints.keys(item.id, obj.format, tier, full)
         val missing = keys.filter { it !in core.prints }
         if (missing.isEmpty()) {
@@ -295,7 +313,7 @@ class KitViewerActivity : ComponentActivity() {
         private val tv = TextureView(ctx)
         private val screen: ScreenRenderer
         private val set: StageSet
-        private var tt: GameObject3d? = null
+        private var tt: KitObject3d? = null
         private var ttFor = -1
         private var ttApplied: ObjLook? = null
         val controls = Controls(ctx)
@@ -312,10 +330,10 @@ class KitViewerActivity : ComponentActivity() {
         fun sync(now: Long, instant: Boolean) {
             if (ttFor != state.selected) {
                 tt?.destroy()
-                val item = ITEMS[state.selected]
+                val item = items[state.selected]
                 val format = KitFormats.of(item.format)
                 val px = format.fit(148f, 160f)
-                val o = GameObject3d(screen, item.id, item.title, format, px, tonesOf(item))
+                val o = KitObject3d.make(screen, item.id, item.title, format, px, tonesOf(item))
                 o.placeAt(106f - o.w / 2, 197f + 1f, 0f)
                 tt = o; ttFor = state.selected; ttApplied = null
                 loadPrints(o, item, tier = 1)
@@ -389,6 +407,7 @@ class KitViewerActivity : ComponentActivity() {
             view.addView(progress)
             view.addView(row(button("open, close half-way") { interrupt(open = true) }, button("close, open half-way") { interrupt(open = false) }))
             view.addView(row(button("⟲ 90") { dispatch(KitAction.TurnTable(-90f)) }, button("⟳ 90") { dispatch(KitAction.TurnTable(90f)) }, reduced))
+            view.addView(row(button("cases / cartridges (L2, R2)") { dispatch(KitAction.SwitchSet) }))
             view.addView(stats)
             turn.setOnSeekBarChangeListener(seek { dispatch(KitAction.SetTurn(it - 180f)) })
             progress.setOnSeekBarChangeListener(seek { dispatch(KitAction.SetProgress(it / 100f)) })
@@ -400,7 +419,7 @@ class KitViewerActivity : ComponentActivity() {
         fun sync() {
             val s = state
             val l = s.looks[s.selected]
-            val item = ITEMS[s.selected]
+            val item = items[s.selected]
             val o = shelf[s.selected]
             title.text = "${item.title}  ·  ${item.format}  ·  ${l.state.name.lowercase()}  ·  ${o.rig.lastTiming?.let(::timingName) ?: "-"}"
             turnLabel.text = "turn ${l.turn.roundToInt()}°  ·  turntable ${s.ttTurn.roundToInt()}°"
@@ -454,12 +473,14 @@ class KitViewerActivity : ComponentActivity() {
     private fun interrupt(open: Boolean) {
         handler.removeCallbacks(halfWay)
         val wasOpen = state.looks[state.selected].state == ObjState.OPEN
+        // A cartridge lifts in 640 ms, a case opens in 700.
+        val openAll = if (KitFormats.of(items[state.selected].format).kind == ObjectKind.CART) Timing.OPEN_CART.all else Timing.OPEN.all
         if (open) {
             if (wasOpen) dispatch(KitAction.SetState(ObjState.FOCUS))
             handler.postDelayed({
                 dispatch(KitAction.SetState(ObjState.OPEN))
                 halfWayTo = ObjState.FOCUS
-                handler.postDelayed(halfWay, Timing.OPEN.all / 2)
+                handler.postDelayed(halfWay, openAll / 2)
             }, if (wasOpen) Timing.CLOSE.all + 100 else 0)
         } else {
             if (!wasOpen) dispatch(KitAction.SetState(ObjState.OPEN))
@@ -467,7 +488,7 @@ class KitViewerActivity : ComponentActivity() {
                 dispatch(KitAction.SetState(ObjState.FOCUS))
                 halfWayTo = ObjState.OPEN
                 handler.postDelayed(halfWay, Timing.CLOSE.all / 2)
-            }, if (wasOpen) 0 else Timing.OPEN.all + 100)
+            }, if (wasOpen) 0 else openAll + 100)
         }
     }
 
@@ -529,14 +550,39 @@ class KitViewerActivity : ComponentActivity() {
         private const val SAMPLE_BLURB = "Sample text from the kit viewer, standing in for the store's description of " +
             "the game: the back prints it under the screenshot when the data has one longer than forty characters."
 
+        /** The intent extra naming the [KitSet] to show (its name; the cases when missing). */
+        const val EXTRA_SET = "set"
+
         /**
-         * The fit box scale (at most 1) at which [formats] side by side, [gap] apart, fit in [room] dp: the widths at
-         * the shelf's fit box scale with it.
+         * The scale (at most 1) at which objects [widths] dp wide side by side, [gap] apart, fit in [room] dp: their
+         * sizes scale with it.
          */
-        fun rowScale(formats: List<KitFormat>, room: Float, gap: Float): Float {
-            val widths = formats.sumOf { (it.w * it.fit(OBJ_W, OBJ_H)).toDouble() }.toFloat()
-            if (widths <= 0f) return 1f
-            return ((room - gap * (formats.size - 1)) / widths).coerceIn(0.1f, 1f)
+        fun rowScale(widths: List<Float>, room: Float, gap: Float): Float {
+            val total = widths.sum()
+            if (total <= 0f) return 1f
+            return ((room - gap * (widths.size - 1)) / total).coerceIn(0.1f, 1f)
+        }
+
+        fun itemsOf(set: KitSet): List<KitItem> = when (set) {
+            KitSet.CASES -> ITEMS
+            KitSet.CARTS -> CART_ITEMS
+        }
+
+        /**
+         * dp per mm of each of [items]: the top shelf's objects fit the shelf's box (dir-d.js `con` shelves); the
+         * second plank's the box (the cases) or the mixed shelf's size (the cartridges: dir-d.js `mix`, a PS2 case
+         * the box's height), scaled down by [rowScale] until the row fits the plank.
+         */
+        fun pxOf(items: List<KitItem>, set: KitSet): FloatArray {
+            fun base(f: KitFormat, row: Int) =
+                if (row == 1 && set == KitSet.CARTS) min(f.mix(OBJ_H), f.fit(OBJ_W, OBJ_H)) else f.fit(OBJ_W, OBJ_H)
+            val second = items.filter { it.row == 1 }.map { KitFormats.of(it.format) }
+            val k = rowScale(second.map { it.w * base(it, 1) }, ROW_W, GAP)
+            return FloatArray(items.size) { i ->
+                val item = items[i]
+                val f = KitFormats.of(item.format)
+                if (item.row == 0) base(f, 0) else base(f, 1) * k
+            }
         }
 
         /**
@@ -573,6 +619,41 @@ class KitViewerActivity : ComponentActivity() {
                 BackFacts("Fire Emblem - Awakening", languages = listOf("En"), region = "USA", sizeBytes = 1_040_236_951L)),
             KitItem("vita-1", "Gravity Rush", "VITA", 1, VITA, "Gravity Rush (USA)"),
             KitItem("x-1", "Homebrew Disc", "X", 1, null, null),
+        )
+
+        private const val SNES = "Nintendo - Super Nintendo Entertainment System"
+        private const val NES = "Nintendo - Nintendo Entertainment System"
+        private const val N64 = "Nintendo - Nintendo 64"
+        private const val MD = "Sega - Mega Drive - Genesis"
+        private const val GBA = "Nintendo - Game Boy Advance"
+        private const val GB = "Nintendo - Game Boy"
+        private const val GBC = "Nintendo - Game Boy Color"
+        private const val SMS = "Sega - Master System - Mark III"
+
+        private fun region(title: String, region: String) = BackFacts(title, region = region)
+
+        /**
+         * The mockup's SNES shelf (its first five, in its order) and one cartridge of every other format; the Game
+         * Boy, Game Boy Color and Master System ones are not in the mockup. Regions from the mockup's data.json (the
+         * sticker prints them; the Master System one has none, so one sticker shows without); thumbnail names
+         * libretro's, unchecked (a miss shows the label's placeholder). The Mega Drive one is downloading.
+         */
+        val CART_ITEMS = listOf(
+            KitItem("snes-44", "Super Mario World", "SNES", 0, SNES, "Super Mario World (USA)", region("Super Mario World", "USA")),
+            KitItem("snes-45", "Super Metroid", "SNES", 0, SNES, "Super Metroid (Japan, USA) (En,Ja)", region("Super Metroid", "Japan, USA")),
+            KitItem("snes-46", "The Legend of Zelda - A Link to the Past", "SNES", 0, SNES, "Legend of Zelda, The - A Link to the Past (USA)",
+                region("The Legend of Zelda - A Link to the Past", "USA")),
+            KitItem("snes-47", "Chrono Trigger", "SNES", 0, SNES, "Chrono Trigger (USA)", region("Chrono Trigger", "USA")),
+            KitItem("snes-48", "EarthBound", "SNES", 0, SNES, "EarthBound (USA)", region("EarthBound", "USA")),
+            KitItem("nes-117", "Super Mario Bros. 3", "NES", 1, NES, "Super Mario Bros. 3 (USA)", region("Super Mario Bros. 3", "USA")),
+            KitItem("n64-82", "Super Mario 64", "N64", 1, N64, "Super Mario 64 (USA)", region("Super Mario 64", "USA")),
+            KitItem("md-105", "Sonic The Hedgehog 2", "MD", 1, MD, "Sonic The Hedgehog 2 (World)", region("Sonic The Hedgehog 2", "World")),
+            KitItem("gba-58", "Pokemon - Emerald Version", "GBA", 1, GBA, "Pokemon - Emerald Version (USA, Europe)",
+                region("Pokemon - Emerald Version", "USA, Europe")),
+            KitItem("gb-1", "Tetris", "GB", 1, GB, "Tetris (World) (Rev 1)", region("Tetris", "World")),
+            KitItem("gbc-1", "Pokemon - Crystal Version", "GBC", 1, GBC, "Pokemon - Crystal Version (USA, Europe) (Rev 1)",
+                region("Pokemon - Crystal Version", "USA, Europe")),
+            KitItem("sms-1", "Alex Kidd in Miracle World", "SMS", 1, SMS, "Alex Kidd in Miracle World (USA, Europe)"),
         )
     }
 }

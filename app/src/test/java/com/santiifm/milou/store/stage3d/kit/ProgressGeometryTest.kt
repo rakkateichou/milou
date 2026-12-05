@@ -164,4 +164,26 @@ class ProgressGeometryTest {
         assertEquals(-jewel.d / 2 + jewel.d * 0.19f, zs.min(), 1e-4f)
         assertTrue(abs(zs.max() - (jewel.d / 2 - jewel.d * 0.19f)) < 1e-4f)
     }
+
+    @Test
+    fun `a cartridge's label fills as a cover does, its edge on the line`() {
+        for (f in KitFormats.CARTS) {
+            val g = CartridgeGeometry(f, f.fit(150f, 136f))
+            val lh = g.labelSize()[1]
+            for (p in floatArrayOf(0.1f, 0.5f, 0.62f, 0.9f)) {
+                val m = g.label(p)
+                val line = lh / 2 - lh * (1 - p)
+                assertEquals("${f.key} at $p: grey part's bottom", line, ys(m, CaseGeometry.G_GREY).min(), 1e-3f)
+                assertEquals("${f.key} at $p: colour part's top", line, ys(m, CaseGeometry.G_COLOUR).max(), 1e-3f)
+                assertEquals(lh / 2, ys(m, CaseGeometry.G_GREY).max(), 1e-3f)
+                assertEquals(-lh / 2, ys(m, CaseGeometry.G_COLOUR).min(), 1e-3f)
+                val e = ysAll(g.labelEdge(p))
+                assertEquals("${f.key} edge at the line", line, e.max(), 1e-3f)
+                assertTrue("${f.key} edge inside the label", e.min() >= -lh / 2 - 1e-3f)
+            }
+            assertTrue(g.label(null).isEmpty(CaseGeometry.G_GREY))
+            assertTrue(g.label(0f).isEmpty(CaseGeometry.G_COLOUR))
+            assertTrue(g.label(1f).isEmpty(CaseGeometry.G_GREY))
+        }
+    }
 }

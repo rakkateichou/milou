@@ -91,9 +91,11 @@ class TexturePool<K : Any, T : Any>(
  * COVER_GREY, SPINE, BACK, LABEL (a disc's or the UMD's label, a card's face), LABEL_GREY (a card's face as it shows
  * while downloading), LID (the inside of the lid). Shared by every game of a format ([PrintKey.gameId] starting with
  * "kit:"): FLOOR (a tray's floor), DATA (a disc's data side), HINGE (a jewel case's hinge strip), MEDIUM_BACK (a
- * card's back), SHADOW (the lifted medium's shadow on the floor).
+ * card's back), SHADOW (the lifted medium's shadow on the floor), CART_FACE and CART_BACK (a cartridge's front and
+ * back: shell, recess, ridges). A cartridge's own: LABEL and LABEL_GREY (its label), SPINE (its end label), BACK (the
+ * sticker on its back).
  */
-enum class PrintKind { COVER, COVER_GREY, SPINE, LABEL, BACK, SHADOW, LABEL_GREY, LID, FLOOR, DATA, HINGE, MEDIUM_BACK }
+enum class PrintKind { COVER, COVER_GREY, SPINE, LABEL, BACK, SHADOW, LABEL_GREY, LID, FLOOR, DATA, HINGE, MEDIUM_BACK, CART_FACE, CART_BACK }
 
 /** A print's key in the [TexturePool]: a game's print of a kind at a size [tier] (0 shelf, 1 page and turntable). */
 data class PrintKey(val gameId: String, val kind: PrintKind, val tier: Int = 0)

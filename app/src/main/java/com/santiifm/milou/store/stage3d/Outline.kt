@@ -77,6 +77,70 @@ object Outline {
         return if (d.size < 3) emptyList() else d
     }
 
+    /**
+     * Triangles covering a simple outline, convex or not (the GBA's notch, the Game Boy's corner), by ear clipping:
+     * index triples into [pts], each in the outline's own turning sense (clockwise on screen for the kit's outlines).
+     * A fan would do for a convex outline only: from a vertex that can't see the whole outline it folds triangles
+     * back over the notch. Points on a straight run of the outline make no triangle of their own.
+     */
+    fun triangulate(pts: List<P2>): IntArray {
+        val n = pts.size
+        if (n < 3) return IntArray(0)
+        val sign = if (area(pts) >= 0f) 1.0 else -1.0
+        val b = bounds(pts)
+        val eps = 1e-9 * ((b[2] - b[0]).toDouble() * (b[2] - b[0]) + (b[3] - b[1]).toDouble() * (b[3] - b[1]))
+        // Twice the area of a, b, c in the outline's sense: > 0 where b is a convex corner.
+        fun turn(a: P2, bb: P2, c: P2) =
+            ((bb.x - a.x).toDouble() * (c.y - a.y) - (bb.y - a.y).toDouble() * (c.x - a.x)) * sign
+        val ring = ArrayList<Int>(n).apply { for (i in 0 until n) add(i) }
+        val out = ArrayList<Int>(3 * (n - 2))
+        while (ring.size > 3) {
+            var cut = -1
+            for (k in ring.indices) {
+                val ia = ring[(k + ring.size - 1) % ring.size]; val ib = ring[k]; val ic = ring[(k + 1) % ring.size]
+                val t = turn(pts[ia], pts[ib], pts[ic])
+                if (kotlin.math.abs(t) <= eps) { cut = k; break } // on a straight run: dropped, no triangle
+                if (t < 0) continue // a reflex corner is never an ear
+                // An ear holds no other corner of the outline, not even on its edges.
+                val blocked = ring.any { j ->
+                    j != ia && j != ib && j != ic && pts[j] != pts[ia] && pts[j] != pts[ib] && pts[j] != pts[ic] &&
+                        turn(pts[ia], pts[ib], pts[j]) >= -eps && turn(pts[ib], pts[ic], pts[j]) >= -eps &&
+                        turn(pts[ic], pts[ia], pts[j]) >= -eps
+                }
+                if (blocked) continue
+                out += ia; out += ib; out += ic
+                cut = k
+                break
+            }
+            // No ear: the outline crosses itself; what is left stays open rather than covered wrongly.
+            if (cut < 0) break
+            ring.removeAt(cut)
+        }
+        if (ring.size == 3 && turn(pts[ring[0]], pts[ring[1]], pts[ring[2]]) > eps) out.addAll(ring)
+        return out.toIntArray()
+    }
+
+    /** Whether [p] is inside [pts] (even-odd rule; a point on the outline may go either way). */
+    fun contains(pts: List<P2>, p: P2): Boolean {
+        var inside = false
+        var j = pts.size - 1
+        for (i in pts.indices) {
+            val a = pts[i]; val b = pts[j]
+            if ((a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) inside = !inside
+            j = i
+        }
+        return inside
+    }
+
+    /**
+     * [pts] scaled about the centre of a [w] x [h] face so that its bounds grow by [off] on every side (d-kit.js
+     * `halo` on a cartridge: its focus ring is the outline scaled out, not offset, so a notch stays a notch).
+     */
+    fun scaledOut(pts: List<P2>, w: Float, h: Float, off: Float): List<P2> {
+        val sx = (w + 2 * off) / w; val sy = (h + 2 * off) / h
+        return pts.map { P2(w / 2 + (it.x - w / 2) * sx, h / 2 + (it.y - h / 2) * sy) }
+    }
+
     /** Bounding box: minX, minY, maxX, maxY. */
     fun bounds(pts: List<P2>): FloatArray {
         var x0 = Float.MAX_VALUE; var y0 = Float.MAX_VALUE; var x1 = -Float.MAX_VALUE; var y1 = -Float.MAX_VALUE
