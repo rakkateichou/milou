@@ -1,6 +1,8 @@
 package com.santiifm.milou.ui.companion
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -8,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
@@ -18,6 +21,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import com.santiifm.milou.R
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -118,8 +122,13 @@ class HoldButtonTest {
     @Test
     fun `a tap on an icon button doesn't count as a tap on the row under it`() {
         var rowTaps = 0
+        val rowPresses = mutableListOf<PressInteraction.Press>()
+        val rowSource = MutableInteractionSource()
         rule.setContent {
-            Box(Modifier.size(300.dp, 60.dp).clickable { rowTaps++ }) {
+            LaunchedEffect(rowSource) {
+                rowSource.interactions.collect { if (it is PressInteraction.Press) rowPresses += it }
+            }
+            Box(Modifier.size(300.dp, 60.dp).clickable(rowSource, indication = null) { rowTaps++ }) {
                 HoldIconButton(R.drawable.ic_download, "Hold to download", onHeld = { held++ }, modifier = Modifier.testTag("hold"))
             }
         }
@@ -137,5 +146,6 @@ class HoldButtonTest {
         rule.mainClock.advanceTimeBy(100)
         assertEquals(0, rowTaps)
         assertEquals(1, held)
+        assertTrue("the row never looks pressed under the button", rowPresses.isEmpty())
     }
 }

@@ -67,7 +67,8 @@ internal class CompanionPresentation(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             w.attributes = w.attributes.apply {
                 // The whole display, the system's strip at the bottom included: a tap there would otherwise reach
-                // Cocoon's activity under it and move the focus (and the controller) to the bottom screen.
+                // Cocoon's activity under it and move the focus (and the controller) to the bottom screen. The
+                // presentation theme already gives 0; this keeps it so if the theme changes.
                 fitInsetsTypes = 0
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             }

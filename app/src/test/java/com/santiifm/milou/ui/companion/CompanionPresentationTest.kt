@@ -29,9 +29,12 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDisplayManager
 
-/** The companion's window: never focusable, the whole display, the activity's owners, its own saved-state key. */
+/**
+ * The companion's window: never focusable, the whole display, the activity's owners, its own saved-state key. On
+ * Android 13 (the Thor's) as well as 15.
+ */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [33, 35])
 class CompanionPresentationTest {
     private lateinit var activity: ComponentActivity
     private lateinit var display: Display
