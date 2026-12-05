@@ -29,6 +29,18 @@ class CardFocusMemoryTest {
     }
 
     @Test
+    fun `the game come back to counts as the last card, unless one was focused here`() {
+        val cards = CardFocusMemory()
+        cards.cameBackFrom(42)
+        assertEquals(42L, cards.lastFocusedId)
+
+        val focusedHere = CardFocusMemory()
+        focusedHere.onFocusChanged(5, true)
+        focusedHere.cameBackFrom(42)
+        assertEquals(5L, focusedHere.lastFocusedId)
+    }
+
+    @Test
     fun `new results forget the last card`() {
         val cards = CardFocusMemory()
         cards.onFocusChanged(5, true)

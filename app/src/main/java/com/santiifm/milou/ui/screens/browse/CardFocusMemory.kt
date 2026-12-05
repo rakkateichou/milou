@@ -60,6 +60,14 @@ internal class CardFocusMemory {
         return false
     }
 
+    /**
+     * Browse came back from the game [id]'s page and its card never got the focus (touch mode): B out of the search
+     * field goes back to it, as to a card focused here. A card focused here since counts for more.
+     */
+    fun cameBackFrom(id: Long) {
+        if (lastFocusedId == null) lastFocusedId = id
+    }
+
     fun isAttached(id: Long): Boolean = id in requesters
 
     /** Focuses the card [id]; false when it isn't composed or the request didn't take. */

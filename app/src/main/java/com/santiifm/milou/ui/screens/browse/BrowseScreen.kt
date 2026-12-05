@@ -53,7 +53,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -63,7 +62,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -80,7 +78,6 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
 import com.santiifm.milou.R
-import com.santiifm.milou.core.browse.FilterSpec
 import com.santiifm.milou.core.browse.SortField
 import com.santiifm.milou.core.naming.RomName
 import com.santiifm.milou.data.local.dao.BrowseRow
@@ -121,90 +118,48 @@ fun BrowseScreen(
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
     val inputModes = LocalInputModeManager.current
-    val cards = remember { CardFocusMemory() }
-    // The second screen's companion shows the game that last gained the focus.
+    // Where the D-pad focus goes around the search field and the results; the second screen's companion shows the
+    // game that last gained it.
     val companion = LocalCompanion.current
+    val focusState = remember(companion) { BrowseFocusState(companion, state.rowsSpec) }
+    val cards = focusState.cards
     val onCardFocus: (BrowseRow, Boolean) -> Unit = { row, focused ->
-        if (cards.onFocusChanged(row.file.id, focused, touchMode = inputModes.inputMode == InputMode.Touch)) {
-            companion.gameFocused(row)
-        }
+        focusState.onCardFocus(row, focused, touchMode = inputModes.inputMode == InputMode.Touch)
     }
-    // L1/R1/Select replace the results under the focused game: focus moves to the new first game once it loads.
-    var focusFirstPending by remember { mutableStateOf(false) }
-    var firstFocusGen by remember { mutableIntStateOf(0) }
-    val resultsChangedByButton: () -> Unit = {
-        cards.clearRestore()
-        if (!showFilters) focusFirstPending = true
-    }
-
-    // The search field: B, Search/Enter and Back leave it for the results. Without a new search that's the game
-    // focused before (Y pressed by accident), otherwise the first result, once it has loaded.
-    var searchFocused by remember { mutableStateOf(false) }
-    var specAtSearch by remember { mutableStateOf<FilterSpec?>(null) }
+    val scrollToTop: suspend () -> Unit = { if (state.grid) gridState.scrollToItem(0) else listState.scrollToItem(0) }
+    // B, Search/Enter and Back leave the search field for the results.
     val leaveSearch: () -> Unit = {
-        keyboard?.hide()
-        if (inputModes.inputMode != InputMode.Keyboard) inputModes.requestInputMode(InputMode.Keyboard)
-        val s = viewModel.state.value
-        val last = cards.lastFocusedId
-        when (searchExit(s.spec != specAtSearch, s.spec != s.rowsSpec, s.rows.isNotEmpty(), last != null && cards.isAttached(last))) {
-            SearchExit.LAST_CARD -> if (last != null) cards.focus(last)
-            SearchExit.FIRST_RESULT -> {
-                scope.launch { if (s.grid) gridState.scrollToItem(0) else listState.scrollToItem(0) }
-                BrowseFocus.focusFirst()
-                firstFocusGen++
-            }
-            SearchExit.FIRST_WHEN_LOADED -> {
-                focusFirstPending = true // the results effect below finishes it
-                BrowseFocus.focusFirst()
-            }
-            SearchExit.CHIPS -> focusManager.moveFocus(FocusDirection.Down)
-        }
+        focusState.leaveSearch(viewModel.state.value, focusManager, keyboard, inputModes) { scope.launch { scrollToTop() } }
     }
-
-    // A new console, sort, filter or search shows its results from the top (a library rescan keeps the place).
-    val rowsSpec = state.rowsSpec
-    val shownRowsSpec = remember { mutableStateOf(rowsSpec) }
-    LaunchedEffect(rowsSpec) {
-        val previous = shownRowsSpec.value
-        shownRowsSpec.value = rowsSpec
-        if (rowsSpec == null || previous == null || previous == rowsSpec) return@LaunchedEffect
-        cards.resultsReplaced()
-        companion.resultsReplaced(state.rows.mapTo(HashSet()) { it.file.id })
-        if (state.grid) gridState.scrollToItem(0) else listState.scrollToItem(0)
-        if (focusFirstPending) {
-            focusFirstPending = false
-            BrowseFocus.focusFirst()
-            firstFocusGen++
-        }
+    val toggleFilters: () -> Unit = {
+        showFilters = !showFilters
+        if (showFilters) focusState.focusLeavingCards()
     }
 
     // Shortcut buttons work wherever focus is (the activity routes them here while this screen shows).
+    // L1/R1/Select replace the results under the focused game: focus moves to the new first game once it loads.
     GamepadShortcutHandler { code ->
         when (code) {
-            AndroidKeyEvent.KEYCODE_BUTTON_X -> { showFilters = !showFilters; true }
+            AndroidKeyEvent.KEYCODE_BUTTON_X -> { toggleFilters(); true }
             AndroidKeyEvent.KEYCODE_BUTTON_Y -> {
-                cards.clearRestore() // now, before the switch to keyboard mode could give a card the focus back
+                focusState.focusLeavingCards() // now, before the switch to keyboard mode could give a card the focus
                 try { searchFocus.requestFocus() } catch (_: Exception) {}
                 keyboard?.show()
                 true
             }
-            AndroidKeyEvent.KEYCODE_BUTTON_L1 -> { resultsChangedByButton(); viewModel.stepConsole(-1); true }
-            AndroidKeyEvent.KEYCODE_BUTTON_R1 -> { resultsChangedByButton(); viewModel.stepConsole(1); true }
-            AndroidKeyEvent.KEYCODE_BUTTON_SELECT -> { resultsChangedByButton(); viewModel.cycleSort(); true }
+            AndroidKeyEvent.KEYCODE_BUTTON_L1 -> { focusState.resultsChangedByButton(showFilters); viewModel.stepConsole(-1); true }
+            AndroidKeyEvent.KEYCODE_BUTTON_R1 -> { focusState.resultsChangedByButton(showFilters); viewModel.stepConsole(1); true }
+            AndroidKeyEvent.KEYCODE_BUTTON_SELECT -> { focusState.resultsChangedByButton(showFilters); viewModel.cycleSort(); true }
             else -> false
         }
     }
     // B closes the filter panel before it leaves the screen.
     BackHandler(enabled = showFilters) { showFilters = false }
-    // Back (gesture, a keyboard's Esc) with the on-screen keyboard closed leaves the search field, not the app.
-    BackHandler(enabled = searchFocused && !showFilters) { leaveSearch() }
-    LaunchedEffect(searchFocused, showFilters) { companion.browseContext(searchFocused, showFilters) }
+    // New results, a card that lost the focus to touch mode (say, a tap on the second screen) getting it back with
+    // the next D-pad press, the companion's legend. Before the filter panel's own effect, so the panel's first chip
+    // still wins when X opened it.
+    focusState.Effects(state, showFilters, scrollToTop)
     val inputMode = inputModes.inputMode
-    // A card that lost the focus to touch mode (say, a tap on the second screen) gets it back with the next D-pad
-    // press. Before the filter panel's own effect, so the panel's first chip still wins when X opened it.
-    LaunchedEffect(inputMode) {
-        if (inputMode == InputMode.Keyboard) cards.takeRestore()?.let { cards.focus(it) }
-    }
     // Focus back on the filter button when the panel closes, so the D-pad doesn't start over in the rail.
     var panelWasOpen by remember { mutableStateOf(false) }
     LaunchedEffect(showFilters) {
@@ -234,17 +189,10 @@ fun BrowseScreen(
                     query = state.spec.query,
                     onQueryChange = viewModel::setQuery,
                     onLeave = leaveSearch,
-                    onFocusChange = { focused ->
-                        if (focused && !searchFocused) {
-                            specAtSearch = viewModel.state.value.spec
-                            // A first card showing up now must not pull the focus out of the field while typing.
-                            BrowseFocus.focusTakenElsewhere()
-                            cards.clearRestore()
-                        }
-                        searchFocused = focused
-                    },
+                    onFocusChange = { focused -> focusState.onSearchFocus(focused, viewModel.state.value.spec) },
                     focusRequester = searchFocus,
                     modifier = Modifier.weight(1f),
+                    leaveOnBack = !showFilters, // Back closes the filters first
                 )
                 Spacer(Modifier.width(8.dp))
                 SortButton(state.spec.sort, state.spec.ascending, viewModel::setSort)
@@ -256,7 +204,7 @@ fun BrowseScreen(
                 }
                 BadgedBox(badge = { if (state.spec.activeCount > 0) Badge { Text("${state.spec.activeCount}") } }) {
                     IconButton(
-                        onClick = { showFilters = !showFilters },
+                        onClick = toggleFilters,
                         modifier = Modifier.focusRequester(filterButtonFocus).focusRing(CircleShape),
                     ) {
                         Icon(painterResource(R.drawable.ic_filter), contentDescription = "Filters (X)")
@@ -278,7 +226,7 @@ fun BrowseScreen(
                 }
                 Spacer(Modifier.weight(1f))
                 Text(
-                    if (searchFocused) SEARCH_HINT else BROWSE_HINT,
+                    if (focusState.searchFocused) SEARCH_HINT else BROWSE_HINT,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                     maxLines = 1,
@@ -312,9 +260,9 @@ fun BrowseScreen(
                     Button(onClick = { navController.navigate(NavRoutes.Sources.route) }) { Text("Sources") }
                 }
             } else if (state.grid) {
-                ResultsGrid(state, gridState, firstFocusGen, cards, onCardFocus, downloads, labels, viewModel, openDetails)
+                ResultsGrid(state, gridState, focusState.firstFocusGen, cards, onCardFocus, downloads, labels, viewModel, openDetails)
             } else {
-                ResultsList(state, listState, firstFocusGen, cards, onCardFocus, downloads, labels, viewModel, openDetails)
+                ResultsList(state, listState, focusState.firstFocusGen, cards, onCardFocus, downloads, labels, viewModel, openDetails)
             }
         }
     }
@@ -435,7 +383,7 @@ private fun ResultsList(
  * The card is registered in [cards] while it's composed.
  */
 @Composable
-private fun rememberCardFocus(id: Long, isFirst: Boolean, focusGen: Int, cards: CardFocusMemory): FocusRequester {
+internal fun rememberCardFocus(id: Long, isFirst: Boolean, focusGen: Int, cards: CardFocusMemory): FocusRequester {
     val requester = remember { FocusRequester() }
     DisposableEffect(id, cards) {
         cards.attach(id, requester)

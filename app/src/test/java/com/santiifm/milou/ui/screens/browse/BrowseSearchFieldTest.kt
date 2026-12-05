@@ -2,6 +2,8 @@ package com.santiifm.milou.ui.screens.browse
 
 import android.view.InputDevice
 import android.view.KeyEvent as AndroidKeyEvent
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.Button
@@ -21,7 +23,7 @@ import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsFocused
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performKeyPress
@@ -51,7 +53,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class BrowseSearchFieldTest {
-    private val rule = createComposeRule()
+    private val rule = createAndroidComposeRule<ComponentActivity>()
 
     private val touchMode = TestRule { base, _ ->
         object : Statement() {
@@ -81,6 +83,8 @@ class BrowseSearchFieldTest {
     private val fieldFocus = FocusRequester()
     private var query by mutableStateOf("mario")
     private var leaves = 0
+    private var leaveOnBack by mutableStateOf(true)
+    private var backsElsewhere = 0
     private lateinit var inputModes: InputModeManager
 
     private val field get() = rule.onNodeWithTag("browse_search")
@@ -93,6 +97,7 @@ class BrowseSearchFieldTest {
         )
         rule.setContent {
             inputModes = LocalInputModeManager.current
+            BackHandler { backsElsewhere++ } // the screen's own Back, under the field's
             CompositionLocalProvider(LocalSoftwareKeyboardController provides keyboard) {
                 Column {
                     Row {
@@ -104,6 +109,7 @@ class BrowseSearchFieldTest {
                             onFocusChange = {},
                             focusRequester = fieldFocus,
                             modifier = Modifier.weight(1f),
+                            leaveOnBack = leaveOnBack,
                         )
                         Button(onClick = {}, modifier = Modifier.testTag("right")) { Text("R") }
                     }
@@ -196,6 +202,29 @@ class BrowseSearchFieldTest {
         field.performTextInput("x")
         assertEquals("marixo", query)
         assertEquals(0, leaves)
+    }
+
+    private fun back() = rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+
+    @Test
+    fun `Back with the on-screen keyboard closed leaves the field, not the screen`() {
+        focusField()
+        back()
+        assertEquals(1, leaves)
+        assertEquals(0, backsElsewhere)
+    }
+
+    @Test
+    fun `Back elsewhere, or with the filters open, isn't the field's`() {
+        back()
+        assertEquals(0, leaves)
+        assertEquals(1, backsElsewhere)
+
+        leaveOnBack = false
+        focusField()
+        back()
+        assertEquals(0, leaves)
+        assertEquals(2, backsElsewhere)
     }
 
     @Test

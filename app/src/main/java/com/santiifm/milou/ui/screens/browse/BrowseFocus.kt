@@ -32,6 +32,16 @@ object BrowseFocus {
         if (target == FIRST) target = NONE
     }
 
+    /**
+     * The user took the focus somewhere (the search field, the filter panel): no card takes it, not even the game
+     * come back to, which is still waiting when its page was left in touch mode. Returns that game's id, if any.
+     */
+    fun cancel(): Long? {
+        val waiting = target.takeIf { it != FIRST && it != NONE }
+        target = NONE
+        return waiting
+    }
+
     /** Whether the card [id] (the first one when [isFirst]) takes the focus now. Taking it clears the target. */
     fun claim(id: Long, isFirst: Boolean): Boolean {
         val take = id == target || (target == FIRST && isFirst)

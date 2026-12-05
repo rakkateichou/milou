@@ -1,5 +1,6 @@
 package com.santiifm.milou.ui.screens.browse
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -8,6 +9,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -21,7 +26,8 @@ import com.santiifm.milou.ui.input.gamepadTextField
 
 /**
  * Browse's search field. The controller's D-pad moves out of it and B calls [onLeave], as do the keyboard's
- * Search key and Enter.
+ * Search key and Enter, and Back (the gesture, a keyboard's Esc) once the on-screen keyboard is closed, unless
+ * [leaveOnBack] is false.
  */
 @Composable
 internal fun BrowseSearchField(
@@ -31,7 +37,10 @@ internal fun BrowseSearchField(
     onFocusChange: (Boolean) -> Unit,
     focusRequester: FocusRequester,
     modifier: Modifier = Modifier,
+    leaveOnBack: Boolean = true,
 ) {
+    var focused by remember { mutableStateOf(false) }
+    BackHandler(enabled = focused && leaveOnBack, onBack = onLeave)
     OutlinedTextField(
         value = query,
         onValueChange = onQueryChange,
@@ -49,7 +58,10 @@ internal fun BrowseSearchField(
         keyboardActions = KeyboardActions(onSearch = { onLeave() }),
         modifier = modifier
             .focusRequester(focusRequester)
-            .onFocusChanged { onFocusChange(it.isFocused) }
+            .onFocusChanged {
+                focused = it.isFocused
+                onFocusChange(it.isFocused)
+            }
             .gamepadTextField(onLeave)
             .testTag("browse_search"),
     )
