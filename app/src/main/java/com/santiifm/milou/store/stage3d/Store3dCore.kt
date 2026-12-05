@@ -131,7 +131,7 @@ class Store3dCore private constructor(val engine: Engine) {
             create = {
                 Gltfio.init() // loads libgltfio-jni, which loads libfilament-jni
                 val engine = Engine.Builder().backend(Engine.Backend.OPENGL)
-                    .apply { EngineFeatures.ON.forEach { feature(it, true) } }
+                    .apply { EngineFeatures.applyTo { name, on -> feature(name, on) } }
                     .build()
                 // A core that fails half-way (its materials, the white texture) doesn't keep the Engine alive.
                 try {
@@ -155,7 +155,11 @@ class Store3dCore private constructor(val engine: Engine) {
         val PRINT_USAGE = Texture.Usage.DEFAULT or Texture.Usage.GEN_MIPMAPPABLE
     }
 
-    /** Filament feature flags the Engine is built with: constant flags, which only Engine.Builder can set. */
+    /**
+     * Filament feature flags the Engine is built with: constant flags, which only Engine.Builder can set. Filament
+     * ignores a name it doesn't know without a word, and no JVM test can load it: that the Engine gets them is checked
+     * on the Thor, by the fence fds of the kit viewer's screens (5 to 7 over 10 stop/start cycles, not 14).
+     */
     object EngineFeatures {
         val ON: List<String> = listOf(
             // Nothing reads Renderer.FrameInfo's gpuFrameComplete. To report it each Renderer kept a GPU fence for
@@ -163,5 +167,8 @@ class Store3dCore private constructor(val engine: Engine) {
             // and queued a job per frame that waits on it.
             "engine.frame_info.disable_gpu_complete_metric",
         )
+
+        /** Gives a builder's [feature] setter every flag, turned on: Store3dCore's Engine.Builder.feature. */
+        fun applyTo(feature: (name: String, on: Boolean) -> Unit) = ON.forEach { feature(it, true) }
     }
 }
