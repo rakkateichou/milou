@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.santiifm.milou.data.local.entity.DownloadableFileEntity
 import com.santiifm.milou.data.model.DownloadStatus
+import com.santiifm.milou.util.FileParsingUtils
 import com.santiifm.milou.util.StorageHelper
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -39,7 +40,12 @@ class TorrentDownloadService @Inject constructor(
 
     fun getFileInfo(key: DownloadKey): TorrentFileInfo? = fileInfoCache[key]
 
-    suspend fun startDownload(file: DownloadableFileEntity, requireSafDir: Boolean = true) = withContext(Dispatchers.IO) {
+    // Milou r: the torrent isn't removed under a start that hasn't tracked its file yet (TorrentStarts).
+    suspend fun startDownload(file: DownloadableFileEntity, requireSafDir: Boolean = true) {
+        starts.during(file.torrentMagnet?.let(FileParsingUtils::optimizeMagnetUri)) { startTracking(file, requireSafDir) }
+    }
+
+    private suspend fun startTracking(file: DownloadableFileEntity, requireSafDir: Boolean) = withContext(Dispatchers.IO) {
         val magnet = file.torrentMagnet
             ?: throw IllegalArgumentException("No torrentMagnet on ${file.fileName}")
         val fileIndex = file.torrentFileIndex
@@ -120,7 +126,7 @@ class TorrentDownloadService @Inject constructor(
 
         val stillTracked = if (handle != null) progressBridge.countTrackedForHandle(handle) else 0
         if (stillTracked == 0) {
-            registry.releaseHandle(magnet)
+            releaseUnlessStarting(magnet) // Milou r
             Log.i(TAG, "Handle released after successful move for ${file.fileName}")
         } else {
             Log.i(TAG, "Handle kept alive after move for ${file.fileName} ($stillTracked files still active)")
@@ -139,7 +145,7 @@ class TorrentDownloadService @Inject constructor(
 
         val remainingForThisTorrent = if (handle != null) progressBridge.countTrackedForHandle(handle) else 0
         if (remainingForThisTorrent == 0) {
-            registry.releaseHandle(magnet)
+            releaseUnlessStarting(magnet) // Milou r
             Log.i(TAG, "Stopped and purged torrent download for ${file.fileName}")
         } else {
             Log.i(TAG, "Stopped tracking ${file.fileName}, handle kept alive ($remainingForThisTorrent files still active)")
@@ -150,6 +156,19 @@ class TorrentDownloadService @Inject constructor(
     }
 
     companion object { private const val TAG = "TorrentDownloadService" }
+
+    // Milou r: the downloads starting on each torrent; a sibling's end doesn't remove the torrent under them.
+    private val starts = TorrentStarts()
+
+    // Milou r: removes the torrent unless a download of it is starting or one of its files is tracked, looked at in one
+    // step with the removal (TorrentStarts): a start can come between the caller's count and here.
+    private fun releaseUnlessStarting(magnet: String) {
+        val released = starts.releaseIfUnused(
+            FileParsingUtils.optimizeMagnetUri(magnet),
+            tracked = { registry.getCachedHandle(magnet)?.let(progressBridge::countTrackedForHandle) ?: 0 },
+        ) { registry.releaseHandle(magnet) }
+        if (!released) Log.i(TAG, "Torrent kept for a download that is starting or downloading: $magnet")
+    }
 
     // Milou r: every file of the torrent IGNORE but the ones its downloads track (TorrentRun.priorities). One at a time:
     // a start and a stop on the same torrent each set them from the files they saw tracked, and the later write could
