@@ -11,6 +11,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.santiifm.milou.R
 import com.santiifm.milou.data.model.ContentType
+import com.santiifm.milou.ui.input.gamepadTextField
 
 @Composable
 fun AddUrlDialog(
@@ -47,7 +48,7 @@ fun AddUrlDialog(
                         onValueChange = { url = it },
                         label = { Text("URL / Magnet") },
                         singleLine = true,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).gamepadTextField(),
                         placeholder = {
                             Text("https://... or magnet:?")
                         }

@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
 import com.santiifm.milou.R
+import com.santiifm.milou.ui.input.gamepadTextField
 
 @Composable
 fun SettingsScreen(
@@ -83,7 +84,7 @@ fun SettingsScreen(
                     Icon(painterResource(R.drawable.ic_folder), contentDescription = "Select Directory")
                 }
             },
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth().gamepadTextField()
         )
 
         Spacer(modifier = Modifier.height(8.dp))
