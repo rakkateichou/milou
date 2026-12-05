@@ -130,7 +130,9 @@ class Store3dCore private constructor(val engine: Engine) {
         private val shared = SharedInstance(
             create = {
                 Gltfio.init() // loads libgltfio-jni, which loads libfilament-jni
-                val engine = Engine.create(Engine.Backend.OPENGL)
+                val engine = Engine.Builder().backend(Engine.Backend.OPENGL)
+                    .apply { EngineFeatures.ON.forEach { feature(it, true) } }
+                    .build()
                 // A core that fails half-way (its materials, the white texture) doesn't keep the Engine alive.
                 try {
                     Store3dCore(engine)
@@ -151,5 +153,15 @@ class Store3dCore private constructor(val engine: Engine) {
 
         /** Mipmapped prints: sampled by shaders, uploaded by the CPU, mipmaps generated on the GPU. */
         val PRINT_USAGE = Texture.Usage.DEFAULT or Texture.Usage.GEN_MIPMAPPABLE
+    }
+
+    /** Filament feature flags the Engine is built with: constant flags, which only Engine.Builder can set. */
+    object EngineFeatures {
+        val ON: List<String> = listOf(
+            // Nothing reads Renderer.FrameInfo's gpuFrameComplete. To report it each Renderer kept a GPU fence for
+            // each of its last 16 frames (a sync_file fd each on the Thor: a screen kept open crept up to 16 more)
+            // and queued a job per frame that waits on it.
+            "engine.frame_info.disable_gpu_complete_metric",
+        )
     }
 }
