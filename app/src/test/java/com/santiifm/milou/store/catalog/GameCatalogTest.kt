@@ -283,6 +283,27 @@ class GameCatalogTest {
     }
 
     @Test
+    fun `the achievements shelf asks each console for its share, and for more only when the shelf is short`() = runBlocking {
+        // PS1 has 2 games with achievements, Game Boy 3, Game Boy Advance none: 3 consoles.
+        val dao = Counting(db.storeGamesDao())
+        val catalog = GameCatalog(dao)
+        fun achievements(perShelf: Int) = runBlocking {
+            catalog.shelves(perShelf = perShelf).single { it.kind == ShelfKind.ACHIEVEMENTS }.games.map { it.displayTitle }
+        }
+
+        assertEquals(listOf("Ape Escape", "Adventure Island", "Final Fantasy VII", "Alleyway"), achievements(4))
+        assertEquals("2 of each fill a shelf of 4", listOf(2), dao.achievementLimits)
+
+        dao.achievementLimits.clear()
+        assertEquals(listOf("Ape Escape", "Adventure Island", "Final Fantasy VII", "Alleyway", "Wario Land"), achievements(5))
+        assertEquals("2 of each leave a shelf of 5 short, and Game Boy may have more", listOf(2, 5), dao.achievementLimits)
+
+        dao.achievementLimits.clear()
+        assertEquals(listOf("Ape Escape", "Adventure Island", "Final Fantasy VII", "Alleyway", "Wario Land"), achievements(20))
+        assertEquals("no console has 7", listOf(7), dao.achievementLimits)
+    }
+
+    @Test
     fun `interleave takes one of each in turn`() {
         assertEquals(listOf(1, 10, 2, 20, 3), GameCatalog.interleave(listOf(listOf(1, 2, 3), listOf(10, 20)), 5))
         assertEquals(listOf(1, 10, 2), GameCatalog.interleave(listOf(listOf(1, 2, 3), listOf(10, 20)), 3))
@@ -297,9 +318,13 @@ class GameCatalogTest {
     /** The store's database, noting what the catalog reads of the library. */
     private class Counting(private val real: StoreGamesDao) : StoreGamesDao by real {
         val ownedLimits = ArrayList<Int>()
+        val achievementLimits = ArrayList<Int>()
         var entryReads = 0
 
         override suspend fun owned(limit: Int): List<StoreGameRow> = real.owned(limit).also { ownedLimits += limit }
+
+        override suspend fun achievementShelves(limit: Int): List<GameKey> =
+            real.achievementShelves(limit).also { achievementLimits += limit }
 
         override suspend fun libraryEntries(systemFlags: Int): List<LibraryEntryMatch> =
             real.libraryEntries(systemFlags).also { entryReads++ }

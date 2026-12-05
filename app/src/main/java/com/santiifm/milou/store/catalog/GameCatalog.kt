@@ -53,8 +53,7 @@ class GameCatalog @Inject constructor(private val dao: StoreGamesDao) {
         val consoleShelves = consoles.map { c ->
             Shelf(ShelfKind.CONSOLE, c.name, c.id, shelfGames[c.id].orEmpty().map { it.toGame() })
         }
-        val achievementKeys = dao.achievementShelves(perShelf).groupBy { it.consoleId }
-        val achievements = games(interleave(consoles.map { c -> achievementKeys[c.id].orEmpty() }, perShelf))
+        val achievements = games(achievementShelf(consoles, perShelf))
         val libraryGames = dao.owned(perShelf).map { it.toGame() }
         // The library's other files only fill what its games leave of the shelf: finding them reads every entry.
         val libraryFiles = if (libraryGames.size < perShelf) libraryFiles().take(perShelf - libraryGames.size) else emptyList()
@@ -68,6 +67,22 @@ class GameCatalog @Inject constructor(private val dao: StoreGamesDao) {
         }.filter { it.games.isNotEmpty() || it.files.isNotEmpty() }
         Log.d(TAG, "shelves: ${shelves.size} in ${SystemClock.elapsedRealtime() - start} ms")
         shelves
+    }
+
+    /**
+     * The achievements shelf's games, every console's in turn ([interleave]) up to [perShelf]: with 16 consoles, 2 of
+     * each at most. So each console is asked for its share first, and for a whole shelf's worth only when that leaves
+     * the shelf short and a console may have more. Each row read costs on the device.
+     */
+    private suspend fun achievementShelf(consoles: List<StoreConsole>, perShelf: Int): List<GameKey> {
+        if (consoles.isEmpty()) return emptyList()
+        suspend fun shelf(limit: Int): Pair<List<GameKey>, Boolean> {
+            val keys = dao.achievementShelves(limit).groupBy { it.consoleId }
+            return interleave(consoles.map { keys[it.id].orEmpty() }, perShelf) to keys.values.any { it.size >= limit }
+        }
+        val few = (perShelf + consoles.size - 1) / consoles.size
+        val (games, mayHaveMore) = shelf(few)
+        return if (games.size < perShelf && mayHaveMore && few < perShelf) shelf(perShelf).first else games
     }
 
     /** A console's games by title, A to Z. */
