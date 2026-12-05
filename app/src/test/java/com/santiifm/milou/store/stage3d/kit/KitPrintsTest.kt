@@ -7,7 +7,9 @@ import com.santiifm.milou.store.stage3d.DiscData
 import com.santiifm.milou.store.stage3d.GameObject3d
 import com.santiifm.milou.store.stage3d.KitFormats
 import com.santiifm.milou.store.stage3d.ObjectPrints
+import com.santiifm.milou.store.stage3d.PrintKey
 import com.santiifm.milou.store.stage3d.PrintKind
+import com.santiifm.milou.store.stage3d.PrintLayout
 import com.santiifm.milou.store.stage3d.PrintShop
 import com.santiifm.milou.store.stage3d.TexturePool
 import com.santiifm.milou.store.stage3d.Tones
@@ -141,7 +143,10 @@ class KitPrintsTest {
                 val out = ObjectPrints.draw(keys, a, "Game - Subtitle", f, tones, f.w * px, f.h * px, maxOf(2.5f, f.d * px), px,
                     facts = BackFacts("Game - Subtitle", "Action", 2001), shot = if (a != null) art else null)
                 assertEquals("${f.key} tier $tier", keys.toSet(), out.keys)
-                for ((k, bmp) in out) assertTrue("${f.key} ${k.kind}", bmp.width > 0 && bmp.height > 0)
+                for ((k, bmp) in out) {
+                    assertTrue("${f.key} ${k.kind}", bmp.width > 0 && bmp.height > 0)
+                    assertFalse("${f.key} ${k.kind} handed back recycled", bmp.isRecycled)
+                }
                 if (f.cart != null) {
                     // A cartridge's label has the label's shape, its face and back the outline's bounds.
                     val g = CartridgeGeometry(f, px)
@@ -157,6 +162,31 @@ class KitPrintsTest {
                 val cover = out.entries.first { it.key.kind == PrintKind.COVER }.value
                 val r = CaseGeometry(f, px).coverRect()
                 assertEquals("${f.key} cover aspect", r[2] / r[3], cover.width.toFloat() / cover.height, 0.05f)
+            }
+        }
+    }
+
+    @Test
+    fun `a grey copy drawn on its own comes back whole, and a cover asked for is never recycled`() {
+        val art = solid(0xFF3060A0.toInt(), 200, 280)
+        for (f in KitFormats.ALL.filter { it.cart == null }) {
+            val px = f.fit(150f, 136f)
+            fun draw(vararg keys: PrintKey) = ObjectPrints.draw(keys.toList(), art, "Game", f, tones, f.w * px, f.h * px,
+                maxOf(2.5f, f.d * px), px)
+            val size = CaseGeometry(f, px).coverRect().let { PrintLayout.textureSize(it[2], it[3], 1) }
+            // A download starts on an object whose cover is in the pool: its grey copy alone.
+            val grey = draw(PrintKey("g", PrintKind.COVER_GREY, 1))
+            assertEquals(setOf(PrintKey("g", PrintKind.COVER_GREY, 1)), grey.keys)
+            grey.values.single().let {
+                assertFalse(f.key, it.isRecycled)
+                assertEquals(f.key, size[0] to size[1], it.width to it.height)
+            }
+            // A shared print (tier 0) first: the cover still at its own tier, and not recycled.
+            val out = draw(ObjectPrints.shared(PrintKind.HINGE, f, 1), PrintKey("g", PrintKind.COVER, 1), PrintKey("g", PrintKind.COVER_GREY, 1))
+            for (k in listOf(PrintKind.COVER, PrintKind.COVER_GREY)) {
+                val b = out.getValue(PrintKey("g", k, 1))
+                assertFalse("${f.key} $k", b.isRecycled)
+                assertEquals("${f.key} $k", size[0] to size[1], b.width to b.height)
             }
         }
     }

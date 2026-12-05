@@ -111,11 +111,11 @@ object ObjectPrints {
         if (format.kind == ObjectKind.CART) return CartridgePrints.draw(keys, art, title, format, tones, px, facts?.region)
         val out = LinkedHashMap<PrintKey, Bitmap>()
         val geo = CaseGeometry(format, px, mz)
-        val needCover = keys.any { it.kind == PrintKind.COVER || it.kind == PrintKind.COVER_GREY }
-        val tier = keys.first().tier
-        val cover = if (needCover) {
+        // The cover, for itself or its grey copy, at their tier (whatever key comes first: a shared one is tier 0).
+        val coverKey = keys.firstOrNull { it.kind == PrintKind.COVER || it.kind == PrintKind.COVER_GREY }
+        val cover = if (coverKey != null) {
             val r = geo.coverRect()
-            val (cw, ch) = PrintLayout.textureSize(r[2], r[3], tier).let { it[0] to it[1] }
+            val (cw, ch) = PrintLayout.textureSize(r[2], r[3], coverKey.tier).let { it[0] to it[1] }
             if (art != null) PrintShop.cover(art, cw, ch) else PrintShop.placeholder(title, format.band, tones, cw, ch)
         } else null
         val mpx = px * mz
@@ -159,7 +159,8 @@ object ObjectPrints {
                 PrintKind.CART_FACE, PrintKind.CART_BACK -> continue
             }
         }
-        if (cover != null && PrintKey(keys.first().gameId, PrintKind.COVER, tier) !in keys) cover.recycle()
+        // Drawn only for its grey copy (the colour one is in the pool already): not handed back.
+        if (cover != null && keys.none { it.kind == PrintKind.COVER }) cover.recycle()
         return out
     }
 
