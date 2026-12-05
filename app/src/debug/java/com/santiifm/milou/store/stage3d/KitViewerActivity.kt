@@ -588,19 +588,19 @@ class KitViewerActivity : ComponentActivity() {
         /**
          * The mockup's PSP shelf (Lumines has no box art there: a placeholder, downloading) and one game of every case
          * format, its back's facts from the mockup's data.json where it has them (missing ones stay missing). Thumbnail
-         * names are libretro's (unchecked: one that isn't found shows the placeholder, a missing screenshot a
-         * type-only back).
+         * names are libretro's (the PSP shelf's checked against the repository's listing; one that isn't found shows the
+         * placeholder, a missing screenshot a type-only back).
          */
         val ITEMS = listOf(
-            KitItem("psp-0", "LocoRoco", "PSP", 0, PSP, "LocoRoco (USA)"),
+            KitItem("psp-0", "LocoRoco", "PSP", 0, PSP, "LocoRoco (USA) (En,Ja,Fr,De,Es,It,Nl,Pt,Sv,No,Da,Fi,Zh,Ko,Ru)"),
             KitItem("psp-1", "Patapon", "PSP", 0, PSP, "Patapon (USA)"),
             KitItem("psp-2", "Lumines: Puzzle Fusion", "PSP", 0, PSP, null),
             KitItem("psp-3", "Daxter", "PSP", 0, PSP, "Daxter (USA)"),
-            KitItem("psp-4", "Wipeout Pure", "PSP", 0, PSP, "WipEout Pure (USA)"),
+            KitItem("psp-4", "Wipeout Pure", "PSP", 0, PSP, "WipEout Pure (USA) (En,Fr,Es) (v1.04)"),
             KitItem("psp-5", "Crisis Core: Final Fantasy VII", "PSP", 0, PSP, "Crisis Core - Final Fantasy VII (USA)"),
             KitItem("psp-6", "God of War: Chains of Olympus", "PSP", 0, PSP, "God of War - Chains of Olympus (USA)"),
             KitItem("psp-7", "Persona 3 Portable", "PSP", 0, PSP, "Shin Megami Tensei - Persona 3 Portable (USA)"),
-            KitItem("psp-8", "Metal Gear Solid: Peace Walker", "PSP", 0, PSP, "Metal Gear Solid - Peace Walker (USA)"),
+            KitItem("psp-8", "Metal Gear Solid: Peace Walker", "PSP", 0, PSP, "Metal Gear Solid - Peace Walker (USA) (En,Fr,Es) (v1.01)"),
             KitItem("ps1-19", "Final Fantasy VII", "PS1", 1, PS1, "Final Fantasy VII (USA) (Disc 1)",
                 BackFacts("Final Fantasy VII", "Role-playing (RPG)", 1997, "Square", "Sony Computer Entertainment / Square",
                     listOf("En"), SAMPLE_BLURB, "USA", 483_813_448L), snap = true),
