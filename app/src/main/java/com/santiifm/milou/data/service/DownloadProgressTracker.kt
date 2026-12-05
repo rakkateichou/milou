@@ -76,11 +76,11 @@ class DownloadProgressTracker @Inject constructor() {
         }
     }
 
-    /** Milou r: a QUEUED entry's turn came. */
+    /** Milou r: a queued download's turn came (DownloadQueue calls it for the run that starts, whatever its entry shows). */
     fun startQueued(key: DownloadKey) {
         _downloads.update { list ->
             list.map {
-                if (it.key == key && it.status == DownloadStatus.QUEUED) it.copy(status = DownloadStatus.DOWNLOADING, queuePosition = 0)
+                if (it.key == key) it.copy(status = DownloadStatus.DOWNLOADING, queuePosition = 0)
                 else it
             }
         }

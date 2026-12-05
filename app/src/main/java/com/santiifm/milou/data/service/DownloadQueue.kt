@@ -15,9 +15,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 
 /** Milou r: where the download queue is saved (`download_queue`), so unfinished downloads come back after a restart. */
 interface QueueStore {
@@ -52,6 +55,9 @@ class RoomQueueStore(private val libraryDao: LibraryDao, private val browseDao: 
  *   caches (`torrent_data/<path in the torrent>`, `http_data/<file name>`) can give two consoles' files one path.
  *   The second waits in line; the downloads behind it don't wait for it.
  * - The saved queue is written in the order things happen (one writer), and a restored download keeps its place.
+ * - An entry belongs to the download's latest run. A stopped run can go on for a while (an HTTP read blocks for up to
+ *   a minute before it sees the Stop), and by then Retry or Download may have started the next run under the same
+ *   key: what the old run still reports ([setStatus], [succeed], [fail], [saveState], its own end) is dropped.
  *
  * [onEnded] runs after each download ends, however it ends (DownloadService stops its foreground service there when
  * nothing is left).
@@ -71,8 +77,13 @@ class DownloadQueue(
         suspend fun run()
     }
 
-    /** One run of one download, from being queued to ending. */
-    private class Ticket(val key: DownloadKey) {
+    /**
+     * One run of one download, from being queued to ending. It is in the coroutine context of the run's work, so what
+     * the work reports can be told apart from what a newer run of the same download reports.
+     */
+    private class Ticket(val download: DownloadKey) : AbstractCoroutineContextElement(Ticket) {
+        companion object : CoroutineContext.Key<Ticket>
+
         lateinit var job: Job
     }
 
@@ -80,7 +91,10 @@ class DownloadQueue(
     private val files = ConcurrentHashMap<DownloadKey, DownloadableFileEntity>()
     private val running = ConcurrentHashMap<DownloadKey, Ticket>()
 
-    /** The tickets waiting, first come first; their place in line. Also the lock for starting and retrying. */
+    /**
+     * The tickets waiting, first come first; their place in line. Also the lock for starting, retrying, stopping and
+     * for what a run reports, so a run's report and the start of the next run never cross.
+     */
     private val line = ArrayList<Ticket>()
     private var lastAddedAt = 0L
 
@@ -146,46 +160,83 @@ class DownloadQueue(
         return true
     }
 
-    /** Stops a queued or running download; its entry stays, STOPPED. Returns its file, if it is in the list. */
-    fun cancel(key: DownloadKey): DownloadableFileEntity? {
-        running.remove(key)?.job?.cancel()
+    /**
+     * Stops a queued or running download; its entry stays, STOPPED (at once: a run blocked in a read only sees the
+     * Stop when the read returns). Returns its file, if it is in the list.
+     */
+    fun cancel(key: DownloadKey): DownloadableFileEntity? = synchronized(line) {
+        val ticket = running.remove(key)
+        ticket?.job?.cancel()
         val file = files[key] ?: return null
+        if (ticket != null) tracker.updateDownloadStatus(key, DownloadStatus.STOPPED)
         persist { setState(key, STOPPED, null) }
-        return file
+        file
     }
 
     /** Stops a download if it runs and takes it off the list and out of the saved queue. Returns its file. */
-    fun remove(key: DownloadKey): DownloadableFileEntity? {
+    fun remove(key: DownloadKey): DownloadableFileEntity? = synchronized(line) {
         running.remove(key)?.job?.cancel()
         val file = files.remove(key)
         if (file != null) persist { delete(key) }
         tracker.removeDownload(key)
-        return file
+        file
     }
 
-    fun cancelAll() {
+    fun cancelAll() = synchronized(line) {
         running.keys.toList().forEach { running.remove(it)?.job?.cancel() }
     }
 
-    /** The download installed: its entry says [message], and it leaves the saved queue. */
-    fun succeed(file: DownloadableFileEntity, message: String?) {
-        val key = DownloadKey.of(file)
-        tracker.setMessage(key, message)
-        tracker.updateDownloadStatus(key, DownloadStatus.COMPLETED)
-        persist { delete(key) }
+    /**
+     * For a download's work (or what acts on a stopped one): sets its entry's status, unless a newer run of the
+     * download has started since. From outside a run, only while none runs.
+     */
+    suspend fun setStatus(key: DownloadKey, status: DownloadStatus) {
+        val ticket = currentCoroutineContext()[Ticket]
+        synchronized(line) {
+            if (ownsEntry(key, ticket)) tracker.updateDownloadStatus(key, status)
+        }
     }
 
-    fun fail(file: DownloadableFileEntity, message: String?) {
+    /** The download installed: its entry says [message], and it leaves the saved queue. */
+    suspend fun succeed(file: DownloadableFileEntity, message: String?) {
+        val key = DownloadKey.of(file)
+        val ticket = currentCoroutineContext()[Ticket]
+        synchronized(line) {
+            if (!ownsEntry(key, ticket)) return
+            tracker.setMessage(key, message)
+            tracker.updateDownloadStatus(key, DownloadStatus.COMPLETED)
+            persist { delete(key) }
+        }
+    }
+
+    suspend fun fail(file: DownloadableFileEntity, message: String?) {
+        val ticket = currentCoroutineContext()[Ticket]
+        synchronized(line) {
+            if (ownsEntry(DownloadKey.of(file), ticket)) failLocked(file, message)
+        }
+    }
+
+    /** Saves the state of a download whose entry already shows it (a torrent fails through its progress bridge). */
+    suspend fun saveState(file: DownloadableFileEntity, state: String, message: String?) {
+        val key = DownloadKey.of(file)
+        val ticket = currentCoroutineContext()[Ticket]
+        synchronized(line) {
+            if (ownsEntry(key, ticket)) persist { setState(key, state, message) }
+        }
+    }
+
+    /**
+     * Whether what [ticket]'s run (null: a caller outside any run) reports about [key] still applies: it is the
+     * download's current run, or no run of it has started since (a stopped run still reports how it ended, and an
+     * install that finished despite the Stop did finish). Call it holding [line].
+     */
+    private fun ownsEntry(key: DownloadKey, ticket: Ticket?): Boolean = running[key].let { it == null || it === ticket }
+
+    private fun failLocked(file: DownloadableFileEntity, message: String?) {
         val key = DownloadKey.of(file)
         tracker.updateDownloadStatus(key, DownloadStatus.FAILED)
         tracker.setMessage(key, message)
         persist { setState(key, FAILED, message) }
-    }
-
-    /** Saves the state of a download whose entry already shows it (a torrent fails through its progress bridge). */
-    fun saveState(file: DownloadableFileEntity, state: String, message: String?) {
-        val key = DownloadKey.of(file)
-        persist { setState(key, state, message) }
     }
 
     /**
@@ -232,51 +283,66 @@ class DownloadQueue(
         }
     }
 
+    /** Called holding [line], by [start] and [retry]. */
     private fun launch(key: DownloadKey, what: String, work: Work) {
         val ticket = Ticket(key)
-        ticket.job = scope.launch(start = CoroutineStart.LAZY) {
+        // Its place with the limiter is taken now, so downloads get their turn in the order they were started. Taken
+        // in the job, it was the order in which the IO threads happened to run the jobs.
+        val pass = limiter.enter(group = key.fileName)
+        ticket.job = scope.launch(ticket, start = CoroutineStart.LAZY) {
             try {
-                limiter.withPermit(group = key.fileName) {
-                    // A short wait before the network, as before, for the foreground service and the screens.
-                    delay(startDelayMs)
-                    leaveLine(ticket, started = true)
-                    persist { setState(key, ACTIVE, null) }
-                    work.run()
-                }
-            } catch (e: CancellationException) {
-                // A retry may already have replaced this run; its entry isn't this run's to stop.
-                if (running[key].let { it == null || it === ticket }) {
-                    tracker.updateDownloadStatus(key, DownloadStatus.STOPPED)
-                    persist { setState(key, STOPPED, null) }
-                }
-                throw e
+                pass.await()
+                // A short wait before the network, as before, for the foreground service and the screens.
+                delay(startDelayMs)
+                leaveLine(ticket, started = true)
+                ensureActive()
+                work.run()
             } catch (e: Exception) {
-                log("$what failed for ${key.fileName}: ${e.message}")
-                files[key]?.let { fail(it, e.message) }
-            } finally {
-                leaveLine(ticket, started = false)
-                running.remove(key, ticket)
-                onEnded()
+                // Stopped (also a stopped run whose read failed before it saw the Stop), or failed. A run started
+                // since owns the entry, and this one leaves it alone.
+                val stopped = e is CancellationException || !isActive
+                if (!stopped) log("$what failed for ${key.fileName}: ${e.message}")
+                synchronized(line) {
+                    if (ownsEntry(key, ticket)) {
+                        if (stopped) {
+                            tracker.updateDownloadStatus(key, DownloadStatus.STOPPED)
+                            persist { setState(key, STOPPED, null) }
+                        } else {
+                            files[key]?.let { failLocked(it, e.message) }
+                        }
+                    }
+                }
+                if (e is CancellationException) throw e
             }
         }
-        running[key] = ticket
-        synchronized(line) {
-            line += ticket
-            tracker.updateDownloadStatus(key, DownloadStatus.QUEUED)
-            publishPlaces()
+        // Here rather than in a finally: a job stopped before it began never runs its body.
+        ticket.job.invokeOnCompletion {
+            pass.close()
+            leaveLine(ticket, started = false)
+            running.remove(key, ticket)
+            onEnded()
         }
+        running[key] = ticket
+        line += ticket
+        tracker.updateDownloadStatus(key, DownloadStatus.QUEUED)
+        publishPlaces()
         ticket.job.start()
     }
 
-    /** [started]: its turn came, so its entry goes from QUEUED to DOWNLOADING. */
+    /**
+     * Takes [ticket] out of the line. [started]: its turn came, so if it is still the download's current run its entry
+     * goes to DOWNLOADING (whatever it shows) and it is saved ACTIVE.
+     */
     private fun leaveLine(ticket: Ticket, started: Boolean) = synchronized(line) {
-        if (!line.remove(ticket)) return@synchronized
-        if (started) tracker.startQueued(ticket.key)
-        publishPlaces()
+        if (line.remove(ticket)) publishPlaces()
+        if (started && running[ticket.download] === ticket) {
+            tracker.startQueued(ticket.download)
+            persist { setState(ticket.download, ACTIVE, null) }
+        }
     }
 
     private fun publishPlaces() {
-        tracker.setQueuePositions(line.withIndex().associate { (i, ticket) -> ticket.key to i + 1 })
+        tracker.setQueuePositions(line.withIndex().associate { (i, ticket) -> ticket.download to i + 1 })
     }
 
     /** A new or re-queued saved entry; [addedAt] (a restored entry's) keeps its place, a new one goes last. */

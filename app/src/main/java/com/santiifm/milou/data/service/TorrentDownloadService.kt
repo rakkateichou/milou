@@ -147,7 +147,7 @@ class TorrentDownloadService @Inject constructor(
             Log.i(TAG, "Stopped tracking ${file.fileName}, handle kept alive ($remainingForThisTorrent files still active)")
         }
 
-        progressTracker.updateDownloadStatus(key, DownloadStatus.STOPPED)
+        // Milou r: DownloadService marks it STOPPED, unless the download was started again meanwhile.
     }
 
     companion object { private const val TAG = "TorrentDownloadService" }

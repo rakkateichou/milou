@@ -1,24 +1,33 @@
 package com.santiifm.milou.data.service
 
+import com.santiifm.milou.data.local.entity.DownloadableFileEntity
 import com.santiifm.milou.data.model.DownloadStatus
 import com.santiifm.milou.ui.companion.activeCount
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.CoroutineContext
 
 /**
  * The queue DownloadService delegates to. A download used to be DOWNLOADING at 0 % from the moment it was started,
@@ -210,5 +219,165 @@ class DownloadQueueTest {
         runCurrent()
         assertTrue("finished: download it again", s.queue.start(a, s.downloads.workFor(a)))
         assertEquals("the finished entry is replaced", 1, s.tracker.getDownloads().size)
+    }
+    /**
+     * A first run of [a] that blocks in a read the way a stalled HTTP download does (a Stop doesn't end the read), and
+     * once the read returns does [then], as DownloadService's work did for a stopped download.
+     */
+    private fun TestScope.stalledRun(s: Setup, a: DownloadableFileEntity, then: suspend () -> Unit): CompletableDeferred<Unit> {
+        val readReturns = CompletableDeferred<Unit>()
+        assertTrue(s.queue.start(a, DownloadQueue.Work {
+            withContext(NonCancellable) { readReturns.await() }
+            then()
+        }))
+        startDelayPasses()
+        assertEquals(DownloadStatus.DOWNLOADING, s.tracker.entryOf(a).status)
+        return readReturns
+    }
+
+    @Test
+    fun `what a stopped run still reports after Retry queued the next run doesn't land on the next run`() = runTest {
+        val s = setup(limit = 1)
+        val a = catalogFile("A")
+        val key = DownloadKey.of(a)
+        val readReturns = stalledRun(s, a) {
+            // What the read loop did for a stopped download: STOPPED on the entry, then out.
+            s.queue.setStatus(key, DownloadStatus.STOPPED)
+            throw CancellationException("Stopped")
+        }
+
+        s.queue.cancel(key)
+        assertEquals("Stop shows at once, while the read still blocks", DownloadStatus.STOPPED, s.tracker.entryOf(a).status)
+        var nextRan = 0
+        assertTrue(s.queue.retry(key, DownloadQueue.Work { nextRan++; awaitCancellation() }))
+        runCurrent()
+        assertEquals(DownloadStatus.QUEUED, s.tracker.entryOf(a).status)
+
+        readReturns.complete(Unit)
+        runCurrent()
+        assertEquals("the stopped run's STOPPED is dropped", DownloadStatus.QUEUED, s.tracker.entryOf(a).status)
+        assertEquals(DownloadQueue.QUEUED, s.store.rows.getValue(key).state)
+        assertTrue("the foreground service stays", s.tracker.hasActiveDownloads())
+
+        startDelayPasses()
+        assertEquals(1, nextRan)
+        assertEquals("the next run is shown running", DownloadStatus.DOWNLOADING, s.tracker.entryOf(a).status)
+        assertEquals(DownloadQueue.ACTIVE, s.store.rows.getValue(key).state)
+    }
+
+    @Test
+    fun `a stopped run whose read then fails doesn't fail the next run, nor itself`() = runTest {
+        val s = setup(limit = 1)
+        val a = catalogFile("A")
+        val key = DownloadKey.of(a)
+        // What the non-library HTTP path did on a read timeout: FAILED on the entry, then the error.
+        val failing: suspend () -> Unit = {
+            s.queue.setStatus(key, DownloadStatus.FAILED)
+            throw IOException("Read timed out")
+        }
+
+        val first = stalledRun(s, a, failing)
+        s.queue.cancel(key)
+        assertTrue(s.queue.retry(key, DownloadQueue.Work { awaitCancellation() }))
+        first.complete(Unit)
+        runCurrent()
+        assertEquals(DownloadStatus.QUEUED, s.tracker.entryOf(a).status)
+        assertEquals(null, s.tracker.entryOf(a).message)
+        startDelayPasses()
+        assertEquals(DownloadStatus.DOWNLOADING, s.tracker.entryOf(a).status)
+
+        // Without a Retry the stopped run's entry stays STOPPED: the timeout came after the Stop.
+        s.queue.cancel(key)
+        runCurrent()
+        val b = catalogFile("B")
+        val second = stalledRun(s, b) {
+            s.queue.setStatus(DownloadKey.of(b), DownloadStatus.FAILED)
+            throw IOException("Read timed out")
+        }
+        s.queue.cancel(DownloadKey.of(b))
+        second.complete(Unit)
+        runCurrent()
+        assertEquals(DownloadStatus.STOPPED, s.tracker.entryOf(b).status)
+        assertEquals(DownloadQueue.STOPPED, s.store.rows.getValue(DownloadKey.of(b)).state)
+    }
+
+    @Test
+    fun `a waiting download turns DOWNLOADING when its turn comes, whatever another writer made its entry show`() = runTest {
+        val s = setup(limit = 1)
+        val (a, b) = listOf("A", "B").map { catalogFile(it) }
+        s.queue.start(a, s.downloads.workFor(a))
+        s.queue.start(b, s.downloads.workFor(b))
+        startDelayPasses()
+        // The torrent progress bridge writes the list directly; a stale write can leave a waiting entry STOPPED.
+        s.tracker.updateDownloadStatus(DownloadKey.of(b), DownloadStatus.STOPPED)
+
+        s.downloads.finish(a)
+        runCurrent()
+        startDelayPasses()
+        assertEquals(listOf(DownloadKey.of(a), DownloadKey.of(b)), s.downloads.ran)
+        assertEquals(DownloadStatus.DOWNLOADING, s.tracker.entryOf(b).status)
+    }
+
+    @Test
+    fun `a download stopped before its job began leaves the line and its place with the limiter`() = runTest {
+        val s = setup(limit = 1)
+        val (a, b, c) = listOf("A", "B", "C").map { catalogFile(it) }
+        s.queue.start(a, s.downloads.workFor(a))
+        s.queue.start(b, s.downloads.workFor(b))
+        s.queue.cancel(DownloadKey.of(b)) // before its job ever ran
+        s.queue.start(c, s.downloads.workFor(c))
+        startDelayPasses()
+        assertEquals(DownloadStatus.STOPPED, s.tracker.entryOf(b).status)
+        assertEquals("up next, not behind b", 1, s.tracker.entryOf(c).queuePosition)
+
+        s.downloads.finish(a)
+        runCurrent()
+        startDelayPasses()
+        assertEquals(listOf(DownloadKey.of(a), DownloadKey.of(c)), s.downloads.ran)
+    }
+
+    /**
+     * Runs what is sent to it when told, the last sent first: a pool of IO threads that happened to pick the jobs up
+     * in another order than they were sent.
+     */
+    private class LastFirstDispatcher : CoroutineDispatcher() {
+        private val tasks = ArrayList<Runnable>()
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            synchronized(tasks) { tasks += block }
+        }
+
+        fun runAll() {
+            while (true) {
+                val task = synchronized(tasks) { tasks.removeLastOrNull() } ?: return
+                task.run()
+            }
+        }
+    }
+
+    @Test
+    fun `downloads get their turn in the order they were started, whichever of their jobs runs first`() {
+        val dispatcher = LastFirstDispatcher()
+        val scope = CoroutineScope(dispatcher + SupervisorJob())
+        try {
+            val tracker = DownloadProgressTracker()
+            val queue = DownloadQueue(tracker, FakeQueueStore(), scope, startDelayMs = 0, limit = 1, log = {})
+            val other = CompletableDeferred<Unit>()
+            queue.start(catalogFile("Other Game (USA)"), DownloadQueue.Work { other.await() })
+            dispatcher.runAll()
+
+            // A multi-disc game's discs, queued one after the other while another download holds the only permit.
+            val discs = (1..3).map { catalogFile("Game (USA) (Disc $it)") }
+            val ran = mutableListOf<String>()
+            discs.forEach { disc -> queue.start(disc, DownloadQueue.Work { ran += disc.name }) }
+            dispatcher.runAll()
+            assertEquals(listOf(1, 2, 3), discs.map { tracker.entryOf(it).queuePosition })
+
+            other.complete(Unit)
+            dispatcher.runAll()
+            assertEquals("shown #1 is served first", discs.map { it.name }, ran)
+        } finally {
+            scope.cancel()
+        }
     }
 }

@@ -1,6 +1,5 @@
 package com.santiifm.milou.data.service
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 
 /**
@@ -12,17 +11,36 @@ import kotlinx.coroutines.CompletableDeferred
  *
  * A holder can name a group: no two holders of one group are in at once. A waiter whose group is busy doesn't hold up
  * the ones behind it.
+ *
+ * "First come" is the order of [enter] calls. The download queue takes its place when a download is started, not
+ * once the download's job runs: jobs sent to a pool of threads run in any order, so two downloads started one after
+ * the other could otherwise swap places.
  */
 class ResizableLimiter(limit: Int) {
-    private class Waiter(val group: Any?) {
-        val admitted = CompletableDeferred<Unit>()
+    /** A place in line, taken by [enter]. [await] waits for its turn; [close] leaves the line or gives the permit back. */
+    inner class Pass internal constructor(internal val group: Any?) {
+        internal val admitted = CompletableDeferred<Unit>()
+        private var closed = false
+
+        /** Waits until this pass is let in. Cancelling the wait doesn't [close] it. */
+        suspend fun await() = admitted.await()
+
+        /**
+         * Done with it: still waiting, it leaves the line; let in (also when it was let in and then cancelled before
+         * it noticed), it gives the permit back. Only the first call does anything.
+         */
+        fun close() = synchronized(lock) {
+            if (closed) return@synchronized
+            closed = true
+            if (!waiters.remove(this)) releaseLocked(group)
+        }
     }
 
     private val lock = Any()
     private var limit = limit.coerceAtLeast(1)
     private var inUse = 0
     private val busyGroups = HashSet<Any>()
-    private val waiters = ArrayList<Waiter>()
+    private val waiters = ArrayList<Pass>()
 
     /** How many hold a permit now. */
     val holders: Int get() = synchronized(lock) { inUse }
@@ -33,34 +51,24 @@ class ResizableLimiter(limit: Int) {
         admit()
     }
 
-    /** Runs [block] with a permit, waiting for one (and for [group] to be free) first. */
-    suspend fun <T> withPermit(group: Any? = null, block: suspend () -> T): T {
-        acquire(group)
-        try {
-            return block()
-        } finally {
-            release(group)
-        }
-    }
-
-    private suspend fun acquire(group: Any?) {
-        val waiter = Waiter(group)
-        synchronized(lock) {
-            waiters += waiter
+    /** Takes a place in line now, without waiting (it may be let in at once). The caller must [Pass.close] it. */
+    fun enter(group: Any? = null): Pass = synchronized(lock) {
+        Pass(group).also {
+            waiters += it
             admit()
         }
-        try {
-            waiter.admitted.await()
-        } catch (e: CancellationException) {
-            synchronized(lock) {
-                // Still waiting: just leave. Let in meanwhile: give the permit back.
-                if (!waiters.remove(waiter)) releaseLocked(group)
-            }
-            throw e
-        }
     }
 
-    private fun release(group: Any?) = synchronized(lock) { releaseLocked(group) }
+    /** Runs [block] with a permit, waiting for one (and for [group] to be free) first. */
+    suspend fun <T> withPermit(group: Any? = null, block: suspend () -> T): T {
+        val pass = enter(group)
+        try {
+            pass.await()
+            return block()
+        } finally {
+            pass.close()
+        }
+    }
 
     private fun releaseLocked(group: Any?) {
         inUse--

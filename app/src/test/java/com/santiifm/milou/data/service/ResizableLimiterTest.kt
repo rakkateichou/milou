@@ -129,4 +129,23 @@ class ResizableLimiterTest {
         assertEquals(0, limiter.holders)
         assertEquals(listOf("a", "c"), h.entered)
     }
+
+    @Test
+    fun `a waiter let in and cancelled before it noticed gives its permit back`() = runTest {
+        val limiter = ResizableLimiter(1)
+        val h = Holders(limiter)
+        with(h) { listOf("a", "b").forEach { hold(it) } }
+        runCurrent()
+        assertEquals(listOf("a"), h.inside)
+
+        limiter.setLimit(2) // lets b in there and then; b's job hasn't run since
+        h.jobs.getValue("b").cancel() // a Stop just as a slot frees
+        runCurrent()
+        assertEquals(listOf("a"), h.inside)
+        assertEquals("b's permit came back", 1, limiter.holders)
+
+        with(h) { hold("c") }
+        runCurrent()
+        assertEquals(listOf("a", "c"), h.inside)
+    }
 }

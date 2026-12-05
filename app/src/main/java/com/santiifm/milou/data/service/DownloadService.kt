@@ -113,9 +113,9 @@ class DownloadService @Inject constructor(
         .filterNot { it.isTorrent }
         .map { it.downloadUrl }
 
-    private fun fail(file: DownloadableFileEntity, message: String?) = queue.fail(file, message)
+    private suspend fun fail(file: DownloadableFileEntity, message: String?) = queue.fail(file, message)
 
-    private fun succeed(file: DownloadableFileEntity, message: String?) = queue.succeed(file, message)
+    private suspend fun succeed(file: DownloadableFileEntity, message: String?) = queue.succeed(file, message)
 
     /** Milou r: fail early, with a reason, rather than half way through a 4 GB download. */
     private fun checkCacheSpace(file: DownloadableFileEntity) {
@@ -148,7 +148,9 @@ class DownloadService @Inject constructor(
         val entity = queue.cancel(key) ?: return
         serviceScope.launch {
             if (entity.isTorrent) torrentDownloadService.cancelDownload(entity)
-            else updateStatus(entity, DownloadStatus.STOPPED)
+            // Milou r: after a torrent too (its progress may have shown it downloading again until it let go of the
+            // handle). The queue drops it if Retry has started the download again meanwhile.
+            updateStatus(entity, DownloadStatus.STOPPED)
         }
     }
 
@@ -450,8 +452,9 @@ class DownloadService @Inject constructor(
         checkServiceLifecycle()
     }
 
-    private fun updateStatus(file: DownloadableFileEntity, status: DownloadStatus) =
-        downloadProgressTracker.updateDownloadStatus(DownloadKey.of(file), status)
+    // Milou r: through the queue, which drops what a stopped run reports once the download has been started again.
+    private suspend fun updateStatus(file: DownloadableFileEntity, status: DownloadStatus) =
+        queue.setStatus(DownloadKey.of(file), status)
 
     private fun startForegroundService() {
         context.startForegroundService(Intent(context, DownloadForegroundService::class.java).apply {
