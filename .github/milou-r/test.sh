@@ -172,5 +172,34 @@ expect_replay fail
 grep -q "::error::.*would stop at [0-9a-f]* (track), conflict in FORK.md" <<< "$out" || fail "says: $out"
 [ $failures = "$before" ] && pass
 
+# A track renames a(); the integration branch calls a(); the two merge cleanly, and the merge commit itself fixes the
+# call. The rebase replays the three commits without a conflict, and drops the fix with the merge commit.
+evil_merge() {
+  printf 'fun a() = 1
+' > A.kt; commit "fork"
+  git checkout -q -b track; printf 'fun a2() = 1
+' > A.kt; commit "track renames a"
+  git checkout -q -; printf 'val b = a()
+' > B.kt; commit "integration calls a"
+  git merge -q --no-commit track > /dev/null 2>&1; printf 'val b = a2()
+' > B.kt; git add B.kt; git commit -qm "merge track"
+}
+
+case="replay: a change made in a merge commit fails, though the rebase goes through"
+before=$failures
+repo evil; git branch upstream; evil_merge
+expect_replay fail
+grep -q "::error::.*doesn't give the tree this run built: it differs in B.kt\." <<< "$out" || fail "says: $out"
+[ $failures = "$before" ] && pass
+
+case="replay: upstream moved, and a change made in a merge commit still fails"
+before=$failures
+repo evil-moved; git branch upstream; evil_merge
+git checkout -q upstream; printf 'upstream
+' > README.md; commit "upstream moved"; git checkout -q -
+expect_replay fail
+grep -q "::error::.*doesn't give the tree this run built: it differs in B.kt\." <<< "$out" || fail "says: $out"
+[ $failures = "$before" ] && pass
+
 echo
 if [ $failures = 0 ]; then echo "all passed"; else echo "$failures failed"; exit 1; fi
