@@ -223,14 +223,20 @@ class CompanionModelTest {
         assertTrue("listed with the running ones", needsAttention(queued))
 
         val list = listOf(
-            item("second", DownloadStatus.QUEUED).copy(queuePosition = 2),
-            item("failed", DownloadStatus.FAILED),
-            item("next", DownloadStatus.QUEUED).copy(queuePosition = 1),
-            item("downloading", DownloadStatus.DOWNLOADING, size = 10 * mb, done = 5 * mb),
+            item("second", DownloadStatus.QUEUED, size = 20 * mb).copy(queuePosition = 2),
+            item("failed", DownloadStatus.FAILED, size = 7 * mb),
+            item("next", DownloadStatus.QUEUED, size = 30 * mb).copy(queuePosition = 1),
+            item("downloading", DownloadStatus.DOWNLOADING, speed = 1f, size = 10 * mb, done = 5 * mb),
         )
         assertEquals("the badge counts what runs", 1, activeCount(list))
-        assertEquals(1, downloadTotals(list).active)
-        assertEquals("a queued file's bytes aren't in the totals yet", 10 * mb, downloadTotals(list).totalBytes)
+        val totals = downloadTotals(list)
+        assertEquals(1, totals.active)
+        assertEquals(2, totals.queued)
+        assertEquals("only what runs has a speed", 1f, totals.speed, 0.001f)
+        // As when a waiting download was DOWNLOADING at 0 %: its bytes are in the page's "x of y", bar and ETA.
+        assertEquals(5 * mb, totals.doneBytes)
+        assertEquals((10 + 20 + 30) * mb, totals.totalBytes)
+        assertEquals("55 MB left at 1 MB/s", 55L, totals.etaSeconds)
         assertEquals(listOf("downloading", "next", "second", "failed"), queueOrder(list).map { it.name })
     }
 

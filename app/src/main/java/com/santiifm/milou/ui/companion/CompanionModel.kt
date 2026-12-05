@@ -179,10 +179,15 @@ data class DownloadTotals(
     val speed: Float = 0f,
     /** Downloading, extracting or copying (as the badge on top counts). */
     val active: Int = 0,
-    /** Over the active items: bytes downloaded (extracting and copying ones count whole) and their total size. */
+    /** Waiting their turn. */
+    val queued: Int = 0,
+    /**
+     * Over the active and queued items: bytes downloaded (extracting and copying ones count whole) and their total
+     * size. A queued item counts as one at 0 %, as it did when it waited as DOWNLOADING.
+     */
     val doneBytes: Long = 0,
     val totalBytes: Long = 0,
-    /** Seconds until the downloading items finish at this speed; null when nothing is moving. */
+    /** Seconds until the downloading and queued items finish at this speed; null when nothing is moving. */
     val etaSeconds: Long? = null,
     val done: Int = 0,
     val failed: Int = 0,
@@ -202,6 +207,10 @@ fun downloadTotals(list: List<DownloadItemModel>): DownloadTotals {
                 doneBytes += if (d.fileSize > 0) d.downloadedBytes.coerceAtMost(d.fileSize) else d.downloadedBytes
                 totalBytes += d.fileSize
             }
+            DownloadStatus.QUEUED -> {
+                remaining += d.fileSize.coerceAtLeast(0)
+                totalBytes += d.fileSize
+            }
             DownloadStatus.UNZIPPING, DownloadStatus.COPYING -> {
                 doneBytes += d.fileSize
                 totalBytes += d.fileSize
@@ -214,6 +223,7 @@ fun downloadTotals(list: List<DownloadItemModel>): DownloadTotals {
     return DownloadTotals(
         speed = speed,
         active = activeCount(list),
+        queued = list.count { it.status == DownloadStatus.QUEUED },
         doneBytes = doneBytes,
         totalBytes = totalBytes,
         etaSeconds = eta,

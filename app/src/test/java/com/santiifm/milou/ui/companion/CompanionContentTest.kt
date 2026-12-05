@@ -252,6 +252,19 @@ class CompanionContentTest {
     }
 
     @Test
+    fun `downloads that only wait their turn keep the pill and the page's totals`() {
+        // Between two downloads of a queue, or in the 1 s before each starts, everything is QUEUED.
+        val queued = DownloadItemModel(
+            "Tetris (World)", "Tetris (World).zip", 0f, 0f, 1L shl 20, 0, DownloadStatus.QUEUED, queuePosition = 1,
+        )
+        val list = listOf(queued)
+        show(CompanionUi(page = CompanionPage.DOWNLOADS, totals = downloadTotals(list), queue = queueOrder(list), freeBytes = 112L shl 30))
+        rule.onNodeWithText("↓1 · 0.0 MB/s").assertIsDisplayed()
+        rule.onNodeWithText("0 B of 1 MB").assertIsDisplayed()
+        rule.onNodeWithText("Nothing active").assertDoesNotExist()
+    }
+
+    @Test
     fun `a queued download in a game page's queue is stopped with a hold, by its own key`() {
         val queued = DownloadItemModel(
             "Tetris (World)", "Tetris (World).zip", 0f, 0f, 10_000, 0, DownloadStatus.QUEUED,

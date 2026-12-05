@@ -126,10 +126,14 @@ private fun Header(ui: CompanionUi, actions: CompanionActions) {
     }
 }
 
-/** "↓2 · 4.1 MB/s · 1 failed", only while something runs or failed. Opens the Downloads page on top. */
+/**
+ * "↓2 · 4.1 MB/s · 1 failed", only while something runs, waits or failed (the number counts the waiting ones too, as
+ * before they had their own status). Opens the Downloads page on top.
+ */
 @Composable
 private fun DownloadsPill(totals: DownloadTotals, onClick: () -> Unit) {
-    if (totals.active == 0 && totals.failed == 0) return
+    val busy = totals.active + totals.queued
+    if (busy == 0 && totals.failed == 0) return
     Surface(
         onClick = onClick,
         shape = CircleShape,
@@ -138,12 +142,12 @@ private fun DownloadsPill(totals: DownloadTotals, onClick: () -> Unit) {
         modifier = Modifier.padding(start = 8.dp),
     ) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (totals.active > 0) {
-                Text("↓${totals.active} · ${formatSpeed(totals.speed)}", style = MaterialTheme.typography.labelMedium)
+            if (busy > 0) {
+                Text("↓$busy · ${formatSpeed(totals.speed)}", style = MaterialTheme.typography.labelMedium)
             }
             if (totals.failed > 0) {
                 Text(
-                    (if (totals.active > 0) " · " else "") + "${totals.failed} failed",
+                    (if (busy > 0) " · " else "") + "${totals.failed} failed",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.error,
                 )
