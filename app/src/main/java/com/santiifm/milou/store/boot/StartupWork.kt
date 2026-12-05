@@ -9,6 +9,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
@@ -50,14 +51,14 @@ class StartupWork internal constructor(
         rescan: RescanStateHolder,
     ) : this(
         CoroutineScope(SupervisorJob() + Dispatchers.Main),
-        listOf(
-            Step("catalog seed") { bootstrap.seed() },
-            Step("library scan") { scanner.scanAll() },
-            Step("download queue") { downloads.restoreQueue() },
-            Step("store games") { storeGames.rebuildStale() },
-            Step("catalog scrape") { bootstrap.scrapeUnfinished() },
+        steps(
+            seed = { bootstrap.seed() },
+            scanLibrary = { scanner.scanAll() },
+            restoreQueue = { downloads.restoreQueue() },
+            buildStoreGames = { storeGames.rebuildStale() },
+            scrapeCatalog = { bootstrap.scrapeUnfinished() },
         ),
-        listOf(Step("store games after rescans") { storeGames.watchRescans(rescan.lastRescanTime) }),
+        watchers(rescan) { lastRescan -> storeGames.watchRescans(lastRescan) },
     )
 
     private val started = AtomicBoolean(false)
@@ -84,7 +85,30 @@ class StartupWork internal constructor(
         }
     }
 
-    private companion object {
-        const val TAG = "StartupWork"
+    internal companion object {
+        private const val TAG = "StartupWork"
+
+        /**
+         * The app's start-up steps, in the order they run (the list at the top). The order matters: the seed comes
+         * before the library scan, so a new console's folder is scanned at once, and the store games are built before
+         * the scrape, which can take minutes.
+         */
+        fun steps(
+            seed: suspend () -> Unit,
+            scanLibrary: suspend () -> Unit,
+            restoreQueue: suspend () -> Unit,
+            buildStoreGames: suspend () -> Unit,
+            scrapeCatalog: suspend () -> Unit,
+        ): List<Step> = listOf(
+            Step("catalog seed", seed),
+            Step("library scan", scanLibrary),
+            Step("download queue", restoreQueue),
+            Step("store games", buildStoreGames),
+            Step("catalog scrape", scrapeCatalog),
+        )
+
+        /** The work that runs next to the steps: the store games, built again whenever a rescan of [rescan] ends. */
+        fun watchers(rescan: RescanStateHolder, watchRescans: suspend (lastRescan: StateFlow<Long>) -> Unit): List<Step> =
+            listOf(Step("store games after rescans") { watchRescans(rescan.lastRescanTime) })
     }
 }

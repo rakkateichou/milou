@@ -1,10 +1,13 @@
 package com.santiifm.milou.store.boot
 
+import com.santiifm.milou.data.state.RescanStateHolder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.StateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -57,5 +60,36 @@ class StartupWorkTest {
         work(step("seed", fails = true), step("scan"), step("queue"), step("scrape")).start()
 
         assertEquals(listOf("seed", "scan", "queue", "scrape"), ran)
+    }
+
+    @Test
+    fun `the app's steps run consoles before the library scan, and store games before the scrape`() {
+        val steps = StartupWork.steps(
+            seed = { ran += "seed" },
+            scanLibrary = { ran += "scan" },
+            restoreQueue = { ran += "queue" },
+            buildStoreGames = { ran += "store games" },
+            scrapeCatalog = { ran += "scrape" },
+        )
+
+        StartupWork(CoroutineScope(Dispatchers.Unconfined), steps).start()
+
+        assertEquals(listOf("seed", "scan", "queue", "store games", "scrape"), ran)
+        assertEquals(
+            listOf("catalog seed", "library scan", "download queue", "store games", "catalog scrape"),
+            steps.map { it.name },
+        )
+    }
+
+    @Test
+    fun `the app's watcher builds the store games after the rescans of the app's rescan state`() {
+        val rescan = RescanStateHolder()
+        var watched: StateFlow<Long>? = null
+        val watchers = StartupWork.watchers(rescan) { lastRescan -> watched = lastRescan }
+
+        StartupWork(CoroutineScope(Dispatchers.Unconfined), emptyList(), watchers).start()
+
+        assertEquals(listOf("store games after rescans"), watchers.map { it.name })
+        assertSame(rescan.lastRescanTime, watched)
     }
 }
