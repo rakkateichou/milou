@@ -52,6 +52,8 @@ data class StoreGameEntity(
     /** Hidden versions: "+N other files". */
     val otherCount: Int,
     val hasAchievements: Boolean,
+    // The columns below are computed when the console is built and kept: change how, and StoreGamesBuilder.RULES
+    // must be bumped, or installed databases keep the old values.
     /** 0 when [regionRank] is a region the store prefers (USA, World), 1 otherwise: the first key of shelf order. */
     val regionGroup: Int = regionGroupOf(regionRank),
     /** [displayTitle] as search results are sorted by it. */

@@ -100,7 +100,13 @@ class StoreGamesBuilder @Inject constructor(private val dao: StoreGamesDao) {
     companion object {
         private const val TAG = "StoreGamesBuilder"
 
-        /** The version of the grouping rules: bump it when [VersionGrouper] changes, and every console is built again. */
+        /**
+         * The version of the rules a build follows: bump it, and every console is built again, when [VersionGrouper]
+         * changes, or anything else that computes what store_games keeps: [SearchRank.normalize] (searchDisplay,
+         * searchTitle), [StoreGameEntity.regionGroupOf] (regionGroup), the sortKey's derivation. An installed
+         * database keeps the values its build computed, and nothing else rebuilds it; the tests build fresh tables, so
+         * they can't tell. [GameCatalog]'s prefix search checks its names against [SearchRank] anyway.
+         */
         const val RULES = 1
 
         /** The store games of one console's catalog [files], and their keys. */

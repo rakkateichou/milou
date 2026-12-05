@@ -140,6 +140,9 @@ class GameCatalog @Inject constructor(private val dao: StoreGamesDao) {
         if (rows.any { it.defaultName == null || !FtsPrefixes.matches(match, it.defaultName) }) return null
         // SQLite sorts text by code point, Kotlin by UTF-16 unit: the two differ only past U+D7FF.
         if (rows.any { row -> row.game.sortKey.any { it >= '\uD800' } }) return null
+        // Names kept by a build whose normalize differed (a change without a StoreGamesBuilder.RULES bump) would put a
+        // game here that ranking doesn't: then rank.
+        if (rows.any { SearchRank.rank(q, it.game.displayTitle, it.game.title) != SearchRank.PREFIX }) return null
         return rows
             .sortedWith(compareBy<PrefixMatch> { it.game.sortKey }.thenBy { consoleOrder.indexOf(it.game.consoleId) }.thenBy { it.game.titleKey })
             .map { StoreGameRow(it.game, it.owned).toGame() }

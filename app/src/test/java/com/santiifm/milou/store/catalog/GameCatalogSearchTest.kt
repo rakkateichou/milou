@@ -131,6 +131,21 @@ class GameCatalogSearchTest {
     }
 
     @Test
+    fun `names a build kept under other rules don't put a game among those that start with the query`() = runBlocking {
+        // As if normalize had once dropped "The Legend of Zelda - " and StoreGamesBuilder.RULES hadn't been bumped:
+        // the names' index has "majora s mask" for a game whose name, as search compares it now, doesn't start with
+        // "m". Its file has a word that does, so the full-text check lets it through.
+        db.openHelper.writableDatabase.execSQL(
+            "UPDATE store_games SET searchDisplay = 'majora s mask' WHERE displayTitle = 'The Legend of Zelda - Majora''s Mask'"
+        )
+        db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM store_games WHERE searchDisplay = 'majora s mask'").use {
+            it.moveToFirst()
+            assertEquals(1, it.getInt(0))
+        }
+        assertEquals(listOf("Mario Kart 64", "Mario Tennis"), catalog.search("m").map { it.displayTitle })
+    }
+
+    @Test
     fun `names past U+D7FF are sorted as Kotlin sorts them`() = runBlocking {
         assertEquals(listOf("\uD83C\uDFAE Game Controller"), catalog.search("game", limit = 1).map { it.displayTitle })
     }
