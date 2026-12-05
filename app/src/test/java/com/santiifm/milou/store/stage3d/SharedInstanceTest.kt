@@ -3,6 +3,7 @@ package com.santiifm.milou.store.stage3d
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 /** The one Engine of the process: kept across a configuration change, freed a loop turn after the last release. */
@@ -49,5 +50,26 @@ class SharedInstanceTest {
     @Test(expected = IllegalStateException::class)
     fun `a release without an acquire is a bug`() {
         shared.release()
+    }
+
+    @Test
+    fun `a create that throws leaves no holder, so a later acquire and release still free it`() {
+        var fail = true
+        val s = SharedInstance(
+            create = { if (fail) { fail = false; throw IllegalStateException("no EGL") }; Any().also { created++ } },
+            destroy = { destroyed++ },
+            post = { posted += it },
+            cancel = { posted -= it },
+        )
+        assertThrows(IllegalStateException::class.java) { s.acquire() }
+        assertEquals(0, s.holderCount)
+        assertNull(s.current)
+        // The store falls back to 2D, tries again later and gets it.
+        s.acquire()
+        s.release()
+        loop()
+        assertEquals(1, created)
+        assertEquals("freed after the last release", 1, destroyed)
+        assertEquals(0, s.holderCount)
     }
 }

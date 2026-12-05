@@ -24,9 +24,11 @@ class SharedInstance<T : Any>(
     val holderCount: Int get() = holders
 
     fun acquire(): T {
+        // Made before it is counted: a create() that throws (no GPU, no EGL) leaves no holder that nothing releases.
+        val v = value ?: create().also { value = it }
         cancel(destroyLater)
         holders++
-        return value ?: create().also { value = it }
+        return v
     }
 
     fun release() {

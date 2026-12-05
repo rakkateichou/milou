@@ -130,7 +130,14 @@ class Store3dCore private constructor(val engine: Engine) {
         private val shared = SharedInstance(
             create = {
                 Gltfio.init() // loads libgltfio-jni, which loads libfilament-jni
-                Store3dCore(Engine.create(Engine.Backend.OPENGL))
+                val engine = Engine.create(Engine.Backend.OPENGL)
+                // A core that fails half-way (its materials, the white texture) doesn't keep the Engine alive.
+                try {
+                    Store3dCore(engine)
+                } catch (e: Throwable) {
+                    engine.destroy()
+                    throw e
+                }
             },
             destroy = { it.destroy() },
             post = { main.post(it) },
