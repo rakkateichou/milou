@@ -1,6 +1,8 @@
 package com.santiifm.milou.data.service
 
 import android.util.Log
+import com.santiifm.milou.core.torrent.FileSpan
+import com.santiifm.milou.core.torrent.PartialPiece
 import com.santiifm.milou.core.torrent.TorrentFiles
 import com.santiifm.milou.data.model.DownloadStatus
 import kotlinx.coroutines.CoroutineScope
@@ -31,8 +33,13 @@ class TorrentProgressBridge @Inject constructor(
         val fileIndex: Int,
         val handle: TorrentHandle,
         /** Cached at track time — fileSize never changes, no need to re-call JNI every tick. */
-        val expectedSize: Long
-    )
+        val expectedSize: Long,
+        /** Milou r: where the file lies in the torrent's pieces, read at track time too (TorrentFiles.shown). */
+        val span: FileSpan? = null,
+    ) {
+        /** Milou r: the bytes last shown (TorrentFiles.shown). Only the poll writes it. */
+        @Volatile var shownBytes = 0L
+    }
 
     // Single map replaces the old separate `tracked` (fileName→index) and `handles` (fileName→handle).
     // Milou r: keyed by DownloadKey: two consoles can have a file of the same name.
@@ -43,9 +50,13 @@ class TorrentProgressBridge @Inject constructor(
 
     fun trackDownload(key: DownloadKey, fileIndex: Int, handle: TorrentHandle) {
         // Read expectedSize outside the lock to avoid holding the monitor during a JNI call.
-        val expectedSize = handle.torrentFile()?.files()?.fileSize(fileIndex) ?: 0L
+        val info = handle.torrentFile()
+        val expectedSize = info?.files()?.fileSize(fileIndex) ?: 0L
+        val span = info?.let { // Milou r
+            FileSpan(it.files().fileOffset(fileIndex), expectedSize, it.pieceLength(), it.totalSize())
+        }
         synchronized(this) {
-            tracked[key] = TrackedFile(fileIndex, handle, expectedSize)
+            tracked[key] = TrackedFile(fileIndex, handle, expectedSize, span)
             startPolling()
         }
         Log.d(TAG, "Tracking $key at index $fileIndex")
@@ -91,7 +102,18 @@ class TorrentProgressBridge @Inject constructor(
             // Milou r: this file's own progress only. The torrent's progress counts wanted pieces, and with
             // nothing wanted yet it reads as done.
             val fileProgressBytes = try { handle.fileProgress() } catch (e: Exception) { null }
-            val downloaded = TorrentFiles.downloaded(fileProgressBytes, info.fileIndex)
+            // Milou r: until the torrent has a whole piece, libtorrent says 0 for every file; the pieces coming in say
+            // more. The download queue is read only then, and holds the pieces being downloaded, not the files.
+            val downloaded = TorrentFiles.shown(
+                info.shownBytes, fileProgressBytes, info.fileIndex, status.numPieces(), info.span,
+            ) {
+                try {
+                    handle.downloadQueue.map { PartialPiece(it.pieceIndex(), it.finished() + it.writing()) }
+                } catch (e: Exception) {
+                    emptyList()
+                }
+            }
+            info.shownBytes = downloaded
             val progress = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
             val speedMBs = status.downloadPayloadRate() / (1024f * 1024f)
 
