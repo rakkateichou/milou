@@ -1,14 +1,17 @@
 package com.santiifm.milou.ui.input
 
 import android.view.InputDevice
-import android.view.KeyEvent
+import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreInterceptKeyBeforeSoftKeyboard
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
@@ -34,13 +37,13 @@ internal object GamepadTextFieldKeys {
 
     fun action(keyCode: Int, source: Int, leaveOnB: Boolean): FieldKey =
         if (!fromController(source)) FieldKey.PASS else when (keyCode) {
-            KeyEvent.KEYCODE_DPAD_UP -> FieldKey.UP
-            KeyEvent.KEYCODE_DPAD_DOWN -> FieldKey.DOWN
-            KeyEvent.KEYCODE_DPAD_LEFT -> FieldKey.LEFT
-            KeyEvent.KEYCODE_DPAD_RIGHT -> FieldKey.RIGHT
+            AndroidKeyEvent.KEYCODE_DPAD_UP -> FieldKey.UP
+            AndroidKeyEvent.KEYCODE_DPAD_DOWN -> FieldKey.DOWN
+            AndroidKeyEvent.KEYCODE_DPAD_LEFT -> FieldKey.LEFT
+            AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> FieldKey.RIGHT
             // A, and the DPAD_CENTER that A and Start fall back to.
-            KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER -> FieldKey.SHOW_KEYBOARD
-            KeyEvent.KEYCODE_BUTTON_B -> if (leaveOnB) FieldKey.LEAVE else FieldKey.PASS
+            AndroidKeyEvent.KEYCODE_BUTTON_A, AndroidKeyEvent.KEYCODE_DPAD_CENTER -> FieldKey.SHOW_KEYBOARD
+            AndroidKeyEvent.KEYCODE_BUTTON_B -> if (leaveOnB) FieldKey.LEAVE else FieldKey.PASS
             else -> FieldKey.PASS // DEL/SPACE (X/Y's fallbacks off Browse), BACK, ENTER...
         }
 }
@@ -51,8 +54,16 @@ internal object GamepadTextFieldKeys {
  * keyboard, and B calls [onLeave]. With [onLeave] null, B keeps its Back meaning (the keyboard hides, then the
  * dialog closes or the page goes back).
  *
+ * The keys are taken before the on-screen keyboard sees them. While it shows, the IME gets every key ahead of the
+ * app, and on the Thor FUTO used the D-pad itself and sent it on as a keyboard's arrow keys (no controller source),
+ * so the D-pad only moved the caret and there was no way out of the field until the keyboard was closed.
+ *
+ * The D-pad landing on the field doesn't open the on-screen keyboard either (A does, and so does a tap): a field
+ * takes the focus on the way to the buttons around it, and on the Thor the keyboard then covered the whole second
+ * screen.
+ *
  * Put it in the field's own `modifier`: material3 places that outside the inner text field's focus target, so this
- * runs before the field's own key handling.
+ * runs before the field's own key handling, and its focus callback after the field's.
  */
 @Composable
 fun Modifier.gamepadTextField(onLeave: (() -> Unit)? = null): Modifier {
@@ -60,11 +71,11 @@ fun Modifier.gamepadTextField(onLeave: (() -> Unit)? = null): Modifier {
     val keyboard = LocalSoftwareKeyboardController.current
     val inputModes = LocalInputModeManager.current
     val leave by rememberUpdatedState(onLeave)
-    return onPreviewKeyEvent { event ->
+    val onKey: (KeyEvent) -> Boolean = handler@{ event ->
         val native = event.nativeKeyEvent
         val action = GamepadTextFieldKeys.action(native.keyCode, native.source, leaveOnB = leave != null)
-        if (action == FieldKey.PASS) return@onPreviewKeyEvent false
-        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true // the up of a key taken here
+        if (action == FieldKey.PASS) return@handler false
+        if (event.type != KeyEventType.KeyDown) return@handler true // the up of a key taken here
         // A and B don't leave touch mode by themselves, and in touch mode the buttons around can't take the focus.
         if (inputModes.inputMode != InputMode.Keyboard) inputModes.requestInputMode(InputMode.Keyboard)
         when (action) {
@@ -81,4 +92,11 @@ fun Modifier.gamepadTextField(onLeave: (() -> Unit)? = null): Modifier {
         }
         true
     }
+    return this
+        // The field's own focus callback has just started its input session, which asks for the keyboard. A hide
+        // sent now goes out with it in one batch, so the keyboard doesn't even begin to show. The session stays, so
+        // a hardware keyboard (Megingiard) still types.
+        .onFocusChanged { if (it.isFocused && inputModes.inputMode == InputMode.Keyboard) keyboard?.hide() }
+        .onPreInterceptKeyBeforeSoftKeyboard(onKey)
+        .onPreviewKeyEvent(onKey) // keys handed to the view without the window's pre-IME step (tests)
 }

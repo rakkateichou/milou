@@ -120,11 +120,17 @@ class BrowseSearchFieldTest {
     }
 
     private fun focusField(keyboardMode: Boolean = true) {
+        keyboard.hides = 0
         rule.runOnIdle {
             if (keyboardMode) inputModes.requestInputMode(InputMode.Keyboard)
             fieldFocus.requestFocus()
         }
         field.assertIsFocused()
+        // Taking the focus in keyboard mode, the field keeps the on-screen keyboard closed (GamepadTextFieldKeyboardTest).
+        // The cases here count what the keys do from then on.
+        rule.runOnIdle { assertEquals(if (keyboardMode) 1 else 0, keyboard.hides) }
+        keyboard.hides = 0
+        keyboard.shows = 0
     }
 
     private fun press(code: Int, source: Int, action: Int = AndroidKeyEvent.ACTION_DOWN, device: Int = odin): Boolean =
