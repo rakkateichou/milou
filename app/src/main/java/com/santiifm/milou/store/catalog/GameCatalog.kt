@@ -55,15 +55,15 @@ class GameCatalog @Inject constructor(private val dao: StoreGamesDao) {
         }
         val achievementKeys = dao.achievementShelves(perShelf).groupBy { it.consoleId }
         val achievements = games(interleave(consoles.map { c -> achievementKeys[c.id].orEmpty() }, perShelf))
-        val libraryGames = library()
-        val libraryFiles = libraryFiles()
+        val libraryGames = dao.owned(perShelf).map { it.toGame() }
+        // The library's other files only fill what its games leave of the shelf: finding them reads every entry.
+        val libraryFiles = if (libraryGames.size < perShelf) libraryFiles().take(perShelf - libraryGames.size) else emptyList()
         val shelves = buildList {
             add(Shelf(ShelfKind.FEATURED, "Featured", null, games(featured)))
             addAll(consoleShelves.take(2))
             add(Shelf(ShelfKind.ACHIEVEMENTS, "With achievements", null, achievements))
             addAll(consoleShelves.drop(2).take(1))
-            val games = libraryGames.take(perShelf)
-            add(Shelf(ShelfKind.LIBRARY, "In your library", null, games, libraryFiles.take(perShelf - games.size)))
+            add(Shelf(ShelfKind.LIBRARY, "In your library", null, libraryGames, libraryFiles))
             addAll(consoleShelves.drop(3))
         }.filter { it.games.isNotEmpty() || it.files.isNotEmpty() }
         Log.d(TAG, "shelves: ${shelves.size} in ${SystemClock.elapsedRealtime() - start} ms")
@@ -128,7 +128,7 @@ class GameCatalog @Inject constructor(private val dao: StoreGamesDao) {
     }
 
     /** Every game the library has a file of, by console and title. */
-    suspend fun library(): List<Game> = io { dao.owned().map { it.toGame() } }
+    suspend fun library(): List<Game> = io { dao.owned(-1).map { it.toGame() } }
 
     /** What the library holds that isn't a catalog game, by console and name ([LibraryOnly]). */
     suspend fun libraryFiles(): List<LibraryFile> = io {

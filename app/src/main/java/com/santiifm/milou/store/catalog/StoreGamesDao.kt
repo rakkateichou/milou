@@ -86,14 +86,9 @@ interface StoreGamesDao {
     @Query(GAMES)
     suspend fun games(consoleIds: List<String>, titleKeys: List<String>): List<StoreGameRow>
 
-    /** Every game the library has a file of, by console and title. */
-    @Query(
-        "SELECT DISTINCT g.*, 1 AS owned FROM library_entries le " +
-            "JOIN store_game_keys k ON k.consoleId = le.consoleId AND k.nameKey = le.nameKey " +
-            "JOIN store_games g ON g.consoleId = k.consoleId AND g.titleKey = k.titleKey " +
-            "ORDER BY g.consoleId, g.titleKey"
-    )
-    suspend fun owned(): List<StoreGameRow>
+    /** The first [limit] games (-1: all) the library has a file of, by console and title ([OWNED_GAMES]). */
+    @Query(OWNED_GAMES)
+    suspend fun owned(limit: Int): List<StoreGameRow>
 
     /** The games whose files match an FTS4 query on the file names ([com.santiifm.milou.core.browse.BrowseQuery.ftsMatch]). */
     @Query(
@@ -158,6 +153,16 @@ interface StoreGamesDao {
 
         const val CONSOLES_WITH_GAMES = "SELECT c.id, c.name, b.gameCount FROM store_builds b " +
             "JOIN consoles c ON c.id = b.consoleId WHERE b.gameCount > 0 ORDER BY c.name"
+
+        /**
+         * The library's games: the games of its entries, found from the entries, each by its key (CROSS JOIN keeps that
+         * order: going through every game's keys in title order instead can look at most of the catalog's keys before
+         * the library's), the first `:limit` of them by console and title, then read whole. The shelf shows 20.
+         */
+        const val OWNED_GAMES = "SELECT g.*, 1 AS owned FROM (SELECT DISTINCT k.consoleId, k.titleKey FROM library_entries le " +
+            "CROSS JOIN store_game_keys k ON k.consoleId = le.consoleId AND k.nameKey = le.nameKey " +
+            "ORDER BY k.consoleId, k.titleKey LIMIT :limit) o " +
+            "CROSS JOIN store_games g ON g.consoleId = o.consoleId AND g.titleKey = o.titleKey ORDER BY g.consoleId, g.titleKey"
 
         /**
          * Every library entry, matched when a store game has it, or else when it is a system file the catalog knows.

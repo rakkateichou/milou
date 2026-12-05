@@ -80,6 +80,17 @@ class CatalogQueryPlanTest {
     }
 
     @Test
+    fun `the library's games are found from its entries, each by its key`() {
+        val plan = plan(StoreGamesDao.OWNED_GAMES, 20)
+
+        val library = plan.indexOfFirst { it.startsWith("SCAN le") }
+        val keys = plan.indexOf("SEARCH k USING INDEX sqlite_autoindex_store_game_keys_1 (consoleId=? AND nameKey=?)")
+        val games = plan.indexOf("SEARCH g USING INDEX sqlite_autoindex_store_games_1 (consoleId=? AND titleKey=?)")
+        assertTrue("the entries, then each one's key, then the games: $plan", library >= 0 && keys > library && games > keys)
+        assertTrue("$plan", plan.none { it.startsWith("SCAN k") || it.startsWith("SCAN g") })
+    }
+
+    @Test
     fun `a library entry a game has isn't looked for among the system files`() {
         val program = db.openHelper.readableDatabase.query(SimpleSQLiteQuery("EXPLAIN ${StoreGamesDao.LIBRARY_ENTRIES}", arrayOf(64))).use { c ->
             buildList { while (c.moveToNext()) add(c.getString(1)) }

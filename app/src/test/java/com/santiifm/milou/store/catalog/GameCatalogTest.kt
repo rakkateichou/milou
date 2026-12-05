@@ -260,6 +260,29 @@ class GameCatalogTest {
     }
 
     @Test
+    fun `the library shelf reads the games it shows, and the library's other files only when there is room for them`() = runBlocking {
+        library(GBA, "/ROMs/gba/Apotris-v4.1.0GBA", "apotris-v4.1.0gba", 0)
+        library(GBA, "/ROMs/gba/Apotris-v4.1.0GBA/Apotris.gba", "apotris", 4_194_304)
+        library(GB, "/ROMs/gb/Wario Land (USA).zip", "wario land (usa)", 300_000)
+        library(GB, "/ROMs/gb/Alleyway (World).zip", "alleyway (world)", 20_000)
+        library(PSX, "/ROMs/psx/Ape Escape (USA).7z", "ape escape (usa)", 300_000_000)
+        val dao = Counting(db.storeGamesDao())
+        val catalog = GameCatalog(dao)
+
+        val full = catalog.shelves(perShelf = 2).single { it.kind == ShelfKind.LIBRARY }
+        assertEquals(listOf("Alleyway", "Wario Land"), full.games.map { it.displayTitle })
+        assertEquals(emptyList<LibraryFile>(), full.files)
+        assertEquals("only the shelf's games", listOf(2), dao.ownedLimits)
+        assertEquals("no room for files", 0, dao.entryReads)
+
+        val room = catalog.shelves(perShelf = 4).single { it.kind == ShelfKind.LIBRARY }
+        assertEquals(listOf("Alleyway", "Wario Land", "Ape Escape"), room.games.map { it.displayTitle })
+        assertEquals(listOf("Apotris-v4.1.0GBA"), room.files.map { it.title })
+        assertEquals(1, dao.entryReads)
+        assertEquals("every game the library has", 3, catalog.library().size)
+    }
+
+    @Test
     fun `interleave takes one of each in turn`() {
         assertEquals(listOf(1, 10, 2, 20, 3), GameCatalog.interleave(listOf(listOf(1, 2, 3), listOf(10, 20)), 5))
         assertEquals(listOf(1, 10, 2), GameCatalog.interleave(listOf(listOf(1, 2, 3), listOf(10, 20)), 3))
@@ -270,4 +293,15 @@ class GameCatalogTest {
         db.libraryDao().insertEntries(listOf(LibraryEntryEntity(consoleId, nameKey, path, size, 0L)))
 
     private fun console(id: String, name: String) = ConsoleEntity(id, name, id.substringBefore('_'), "[]")
+
+    /** The store's database, noting what the catalog reads of the library. */
+    private class Counting(private val real: StoreGamesDao) : StoreGamesDao by real {
+        val ownedLimits = ArrayList<Int>()
+        var entryReads = 0
+
+        override suspend fun owned(limit: Int): List<StoreGameRow> = real.owned(limit).also { ownedLimits += limit }
+
+        override suspend fun libraryEntries(systemFlags: Int): List<LibraryEntryMatch> =
+            real.libraryEntries(systemFlags).also { entryReads++ }
+    }
 }
