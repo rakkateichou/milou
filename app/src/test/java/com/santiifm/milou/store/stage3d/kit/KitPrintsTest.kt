@@ -9,6 +9,7 @@ import com.santiifm.milou.store.stage3d.KitFormats
 import com.santiifm.milou.store.stage3d.ObjectPrints
 import com.santiifm.milou.store.stage3d.PrintKind
 import com.santiifm.milou.store.stage3d.PrintShop
+import com.santiifm.milou.store.stage3d.TexturePool
 import com.santiifm.milou.store.stage3d.Tones
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -135,7 +136,7 @@ class KitPrintsTest {
         val art = solid(0xFF3060A0.toInt(), 200, 280)
         for (f in KitFormats.ALL) for (tier in 0..1) {
             val px = f.fit(150f, 136f)
-            val keys = ObjectPrints.keys("g-${f.key}", f, tier, full = true)
+            val keys = ObjectPrints.keys("g-${f.key}", f, tier, full = true, grey = true)
             for (a in listOf(art, null)) {
                 val out = ObjectPrints.draw(keys, a, "Game - Subtitle", f, tones, f.w * px, f.h * px, maxOf(2.5f, f.d * px), px,
                     facts = BackFacts("Game - Subtitle", "Action", 2001), shot = if (a != null) art else null)
@@ -157,6 +158,23 @@ class KitPrintsTest {
                 val r = CaseGeometry(f, px).coverRect()
                 assertEquals("${f.key} cover aspect", r[2] / r[3], cover.width.toFloat() / cover.height, 0.05f)
             }
+        }
+    }
+
+    @Test
+    fun `the prints of a top screen of 40 shelf objects fit in the pool's budget`() {
+        // three-d §5.5: ~55 MB for ~40 objects at the shelf tier, of the 96 MiB both screens share. At the largest
+        // shelf size (150 x 136) a DS or 3DS shelf takes 63 MiB. The grey copies would double the covers (PS1 100 MiB,
+        // DS 120 MiB: over the budget on their own), so they load only while a game downloads.
+        val art = solid(0xFF3060A0.toInt(), 200, 280)
+        for (f in KitFormats.ALL) {
+            val px = f.fit(150f, 136f)
+            val out = ObjectPrints.draw(ObjectPrints.keys("g", f, 0), art, "Game - Subtitle", f, tones, f.w * px, f.h * px,
+                maxOf(2.5f, f.d * px), px)
+            fun bytes(shared: Boolean) = out.filterKeys { it.gameId.startsWith("kit:") == shared }.values
+                .sumOf { TexturePool.bytesOf(it.width, it.height) }
+            val shelf = 40 * bytes(shared = false) + bytes(shared = true)
+            assertTrue("${f.key}: ${shelf / (1 shl 20)} MiB", shelf <= TexturePool.DEFAULT_BUDGET)
         }
     }
 

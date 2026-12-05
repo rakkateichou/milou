@@ -126,6 +126,23 @@ class ObjAppearanceTest {
     }
 
     @Test
+    fun `the grey copies are asked for when a download starts and let go of when it ends`() {
+        val a = ObjAppearance()
+        fun step(look: ObjLook) = a.set(look).let { it.greyOn to it.greyOff }
+        assertEquals(false to false, step(ObjLook()))
+        assertFalse(a.grey)
+        assertEquals("queued: ready for the download", true to false, step(ObjLook(queued = true)))
+        assertTrue(a.grey)
+        assertEquals("still wanted, not asked again", false to false, step(ObjLook(progress = 0.1f)))
+        assertEquals(false to false, step(ObjLook(ObjState.OPEN, progress = 0.5f)))
+        assertEquals("done", false to true, step(ObjLook(ObjState.OPEN)))
+        assertFalse(a.grey)
+        assertEquals(false to false, step(ObjLook()))
+        assertEquals("the next download", true to false, step(ObjLook(progress = 0f)))
+        assertEquals("cancelled", false to true, step(ObjLook()))
+    }
+
+    @Test
     fun `the medium's shadow shows once its print is on, with the inside, while it isn't see-through`() {
         assertTrue(ObjAppearance.mediumShadowOn(printed = true, interior = true, opacity = 0.4f))
         assertFalse(ObjAppearance.mediumShadowOn(printed = false, interior = true, opacity = 0.4f))

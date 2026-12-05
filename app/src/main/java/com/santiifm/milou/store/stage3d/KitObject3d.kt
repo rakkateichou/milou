@@ -45,12 +45,21 @@ abstract class KitObject3d(
 
     /**
      * Called once, when the object first needs more than its front (it opens, or turns round): the caller loads the
-     * full set of prints ([ObjectPrints.keys] with full = true).
+     * full set of prints ([ObjectPrints.keys] with full = true, and grey = [wantsGrey]).
      */
     var onNeedFull: (() -> Unit)? = null
 
     /** Whether what only an open or turned object shows is built (d-kit.js tier 2). */
     val full: Boolean get() = appearance.full
+
+    /**
+     * Called when the look starts downloading or queued: the caller loads the grey copies ([ObjectPrints.greyKeys]).
+     * They are let go of when the download ends, and asked for again by the next one.
+     */
+    var onNeedGrey: (() -> Unit)? = null
+
+    /** Whether the object wants its prints' grey copies (it downloads or is queued): [ObjectPrints.keys]' grey. */
+    val wantsGrey: Boolean get() = appearance.grey
 
     /** Set by [destroy]: prints that arrive later are not shown (and not held). */
     var destroyed = false
@@ -155,8 +164,19 @@ abstract class KitObject3d(
         if (change.full) goFull()
         rig.set(look, nowNanos, instant)
         restyle(change.refill)
+        if (change.greyOff) dropGrey()
         screen.invalidate()
         screen.requestFrame()
+        if (change.greyOn) onNeedGrey?.invoke()
+    }
+
+    /** The download ended: the grey copies go back to their plain colour and the pool may evict them. */
+    private fun dropGrey() {
+        for (k in holds.keys.filter { it.kind.grey }) {
+            // Off the material before the reference goes: the pool may destroy the texture at once.
+            unmap(k)
+            holds.release(k)
+        }
     }
 
     /** Puts [appearance]'s current look on the object; [refill]: the fill line moved (rebuild what it splits). */
@@ -183,7 +203,8 @@ abstract class KitObject3d(
      * have it: load it through [ObjectPrints.load], which draws it.
      */
     override fun attach(key: PrintKey): Boolean {
-        if (destroyed) return true
+        // A grey copy that arrives after its download ended isn't held: the pool may evict it.
+        if (destroyed || (key.kind.grey && !appearance.grey)) return true
         return holds.hold(key) { tex ->
             map(key, tex)
             screen.invalidate()
@@ -192,6 +213,15 @@ abstract class KitObject3d(
 
     /** Puts [tex], the print [key], on its material. */
     protected abstract fun map(key: PrintKey, tex: Texture)
+
+    /** Takes the print [key] (a grey copy: the only prints an object lets go of while it lives) off its material. */
+    protected abstract fun unmap(key: PrintKey)
+
+    /** [mi] shows its plain colour [rgba] (linear) again, as before its print arrived. */
+    protected fun plainOn(mi: MaterialInstance, rgba: FloatArray) {
+        mi.setParameter("baseColorMap", core.white, core.printSampler)
+        mi.setParameter("baseColorFactor", rgba[0], rgba[1], rgba[2], rgba[3])
+    }
 
     /** [mi] shows [tex] times [factor] (linear RGBA; white: as it is, its plain colour no longer tinting it). */
     protected fun printOn(mi: MaterialInstance, tex: Texture, factor: FloatArray = Store3dCore.WHITE) {
@@ -221,6 +251,9 @@ abstract class KitObject3d(
     }
 
     companion object {
+        /** The plain colour of a grey copy's slot until its print arrives. */
+        val GREY_PLAIN = linearRgba(0xFF2A2A2E.toInt())
+
         /** Makes the object [format] is: a cartridge, or a case with its medium. */
         fun make(screen: ScreenRenderer, gameId: String, title: String, format: KitFormat, px: Float, tones: Tones, mz: Float = 1f): KitObject3d =
             if (format.kind == ObjectKind.CART) com.santiifm.milou.store.stage3d.kit.CartridgeObject3d(screen, gameId, title, format, px, tones)

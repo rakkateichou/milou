@@ -95,7 +95,12 @@ class TexturePool<K : Any, T : Any>(
  * back: shell, recess, ridges). A cartridge's own: LABEL and LABEL_GREY (its label), SPINE (its end label), BACK (the
  * sticker on its back).
  */
-enum class PrintKind { COVER, COVER_GREY, SPINE, LABEL, BACK, SHADOW, LABEL_GREY, LID, FLOOR, DATA, HINGE, MEDIUM_BACK, CART_FACE, CART_BACK }
+enum class PrintKind {
+    COVER, COVER_GREY, SPINE, LABEL, BACK, SHADOW, LABEL_GREY, LID, FLOOR, DATA, HINGE, MEDIUM_BACK, CART_FACE, CART_BACK;
+
+    /** A grey copy, shown only while the game downloads: loaded while it downloads or is queued, let go after. */
+    val grey: Boolean get() = this == COVER_GREY || this == LABEL_GREY
+}
 
 /** A print's key in the [TexturePool]: a game's print of a kind at a size [tier] (0 shelf, 1 page and turntable). */
 data class PrintKey(val gameId: String, val kind: PrintKind, val tier: Int = 0)

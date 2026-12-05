@@ -55,7 +55,7 @@ class GameObject3d(
     private val hingeMi = mi(core.material(Store3dCore.Finish.GLOSSY_SLEEVE, core.white, linearRgba(0xFF2C2D34.toInt())))
     private val plainCover = linearRgba(format.shell)
     private val coverMi = mi(core.material(Store3dCore.Finish.GLOSSY_SLEEVE, core.white, plainCover))
-    private val greyMi = mi(core.material(Store3dCore.Finish.GLOSSY_SLEEVE, core.white, linearRgba(0xFF2A2A2E.toInt())))
+    private val greyMi = mi(core.material(Store3dCore.Finish.GLOSSY_SLEEVE, core.white, GREY_PLAIN))
     private val edgeMi = mi(core.material(Store3dCore.Finish.UNLIT_FADE, null))
     private val veilMi = mi(core.material(Store3dCore.Finish.UNLIT_FADE, null, VEIL))
     private val ringFMi = mi(core.material(Store3dCore.Finish.UNLIT_FADE, null))
@@ -69,7 +69,7 @@ class GameObject3d(
     private val labelMi = mi(core.material(
         if (format.medium == MediumKind.UMD) Store3dCore.Finish.GLOSSY_SLEEVE else Store3dCore.Finish.MATTE_PRINT,
         core.white, linearRgba(if (format.medium == MediumKind.CARD) (format.card ?: CardKind.DS).top else 0xFFC9CED6.toInt())))
-    private val labelGreyMi = mi(core.material(Store3dCore.Finish.MATTE_PRINT, core.white, linearRgba(0xFF2A2A2E.toInt())))
+    private val labelGreyMi = mi(core.material(Store3dCore.Finish.MATTE_PRINT, core.white, GREY_PLAIN))
     private val dataMi = mi(core.material(Store3dCore.Finish.DISC_DATA, core.white, linearRgba(dataArgb())))
     private val dataEdgeMi = mi(core.material(Store3dCore.Finish.DISC_DATA, null, linearRgba(dataArgb())))
     private val mediumEdgeMi = mi(core.material(Store3dCore.Finish.PLASTIC, null)) // vertex-coloured
@@ -295,6 +295,14 @@ class GameObject3d(
             }
             // A cartridge's own prints: never on a case.
             PrintKind.CART_FACE, PrintKind.CART_BACK -> Unit
+        }
+    }
+
+    override fun unmap(key: PrintKey) {
+        when (key.kind) {
+            PrintKind.COVER_GREY -> plainOn(greyMi, GREY_PLAIN)
+            PrintKind.LABEL_GREY -> plainOn(labelGreyMi, GREY_PLAIN)
+            else -> Unit
         }
     }
 

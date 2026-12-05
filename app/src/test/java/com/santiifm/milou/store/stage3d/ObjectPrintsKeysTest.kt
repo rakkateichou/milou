@@ -14,9 +14,29 @@ class ObjectPrintsKeysTest {
 
     @Test
     fun `a shelf object loads its front only`() {
-        assertEquals(setOf(PrintKind.COVER, PrintKind.COVER_GREY, PrintKind.SPINE), kinds(ObjectPrints.keys("a", KitFormats.PS2, 0)))
+        assertEquals(setOf(PrintKind.COVER, PrintKind.SPINE), kinds(ObjectPrints.keys("a", KitFormats.PS2, 0)))
         // A jewel case's hinge strip is on its front.
-        assertEquals(setOf(PrintKind.COVER, PrintKind.COVER_GREY, PrintKind.SPINE, PrintKind.HINGE), kinds(ObjectPrints.keys("a", KitFormats.PS1, 0)))
+        assertEquals(setOf(PrintKind.COVER, PrintKind.SPINE, PrintKind.HINGE), kinds(ObjectPrints.keys("a", KitFormats.PS1, 0)))
+    }
+
+    @Test
+    fun `the grey copies are loaded only while the game downloads or is queued`() {
+        for (f in KitFormats.ALL) for (full in listOf(false, true)) {
+            val plain = ObjectPrints.keys("a", f, 0, full)
+            assertTrue("${f.key} full $full: $plain", plain.none { it.kind.grey })
+            val grey = ObjectPrints.keys("a", f, 0, full, grey = true)
+            // The same prints plus the grey copies of the cover (a case), a card's label (open) or the label (a cartridge).
+            assertEquals(f.key, plain, grey.filterNot { it.kind.grey })
+            val want = when {
+                f.kind == ObjectKind.CART -> setOf(PrintKind.LABEL_GREY)
+                full && f.medium == MediumKind.CARD -> setOf(PrintKind.COVER_GREY, PrintKind.LABEL_GREY)
+                else -> setOf(PrintKind.COVER_GREY)
+            }
+            assertEquals("${f.key} full $full", want, kinds(grey.filter { it.kind.grey }))
+            assertEquals(grey.filter { it.kind.grey }, ObjectPrints.greyKeys("a", f, 0, full))
+            assertTrue(grey.filter { it.kind.grey }.all { it.gameId == "a" })
+        }
+        assertEquals(setOf(PrintKind.COVER_GREY, PrintKind.LABEL_GREY), PrintKind.entries.filter { it.grey }.toSet())
     }
 
     @Test
@@ -24,7 +44,7 @@ class ObjectPrintsKeysTest {
         val disc = kinds(ObjectPrints.keys("a", KitFormats.PS2, 1, full = true))
         assertTrue(disc.containsAll(listOf(PrintKind.BACK, PrintKind.LID, PrintKind.FLOOR, PrintKind.LABEL, PrintKind.DATA, PrintKind.SHADOW)))
         assertTrue(PrintKind.LABEL_GREY !in disc && PrintKind.MEDIUM_BACK !in disc)
-        val card = kinds(ObjectPrints.keys("a", KitFormats.NDS, 1, full = true))
+        val card = kinds(ObjectPrints.keys("a", KitFormats.NDS, 1, full = true, grey = true))
         assertTrue(card.containsAll(listOf(PrintKind.LABEL, PrintKind.LABEL_GREY, PrintKind.MEDIUM_BACK)))
         assertTrue(PrintKind.DATA !in card)
         // The UMD: its face and the silver disc behind the window.
@@ -33,7 +53,7 @@ class ObjectPrintsKeysTest {
         assertEquals(PrintKey("kit:data:SILVER:60", PrintKind.DATA, 1), umd.first { it.kind == PrintKind.DATA })
         // Every key once.
         for (f in KitFormats.ALL) {
-            val k = ObjectPrints.keys("g", f, 0, full = true)
+            val k = ObjectPrints.keys("g", f, 0, full = true, grey = true)
             assertEquals(f.key, k.size, k.toSet().size)
         }
     }
@@ -57,8 +77,8 @@ class ObjectPrintsKeysTest {
     @Test
     fun `a cartridge loads its label, end label and face, and its sticker and back once it opens or turns`() {
         for (f in KitFormats.CARTS) {
-            assertEquals(f.key, setOf(PrintKind.LABEL, PrintKind.LABEL_GREY, PrintKind.SPINE, PrintKind.CART_FACE), kinds(ObjectPrints.keys("a", f, 0)))
-            val full = ObjectPrints.keys("a", f, 1, full = true)
+            assertEquals(f.key, setOf(PrintKind.LABEL, PrintKind.SPINE, PrintKind.CART_FACE), kinds(ObjectPrints.keys("a", f, 0)))
+            val full = ObjectPrints.keys("a", f, 1, full = true, grey = true)
             assertEquals(f.key, setOf(PrintKind.LABEL, PrintKind.LABEL_GREY, PrintKind.SPINE, PrintKind.CART_FACE, PrintKind.BACK, PrintKind.CART_BACK), kinds(full))
             assertTrue(full.all { it.tier == 1 })
             // Nothing of a case: no cover, no inside, no medium.

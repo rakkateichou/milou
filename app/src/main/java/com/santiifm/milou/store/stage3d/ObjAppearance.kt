@@ -25,13 +25,23 @@ class ObjAppearance {
         private set
 
     /**
+     * Whether the grey copies of the prints are wanted: while the game downloads or is queued (the grey shows only
+     * during the fill; queued, the next download is ready). Loaded when it turns on, let go when it turns off.
+     */
+    var grey = false
+        private set
+
+    /**
      * Whether the main print (a case's cover, a cartridge's label) is on its material: until then the slot shows its
      * plain colour. Set by the object when the print arrives, which may be after any look.
      */
     var printed = false
 
-    /** What a new look asks of the object: build tier 2 and load its prints ([full]), rebuild the fill ([refill]). */
-    data class Change(val full: Boolean, val refill: Boolean)
+    /**
+     * What a new look asks of the object: build tier 2 and load its prints ([full]), rebuild the fill ([refill]),
+     * load the grey copies ([greyOn]) or let go of them ([greyOff]).
+     */
+    data class Change(val full: Boolean, val refill: Boolean, val greyOn: Boolean = false, val greyOff: Boolean = false)
 
     /** Takes [next]. */
     fun set(next: ObjLook): Change {
@@ -41,7 +51,11 @@ class ObjAppearance {
         val f = fillOf(next)
         val refill = f != fill
         fill = f
-        return Change(needFull, refill)
+        val g = downloading(next)
+        val greyOn = g && !grey
+        val greyOff = !g && grey
+        grey = g
+        return Change(needFull, refill, greyOn, greyOff)
     }
 
     /** Asks for tier 2 without a look that needs it (a turntable shows every side at once): true the first time. */

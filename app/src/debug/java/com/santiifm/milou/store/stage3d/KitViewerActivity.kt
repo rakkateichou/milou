@@ -124,14 +124,15 @@ class KitViewerActivity : ComponentActivity() {
         items.forEachIndexed { i, item ->
             val format = KitFormats.of(item.format)
             val o = KitObject3d.make(top, item.id, item.title, format, pxs[i], tonesOf(item))
-            // Opened or turned round: the back, the inside and the medium's prints too.
-            o.onNeedFull = { loadPrints(o, item, tier = 0, full = true) }
+            // Opened or turned round: the back, the inside and the medium's prints too; downloading: the grey copies.
+            o.onNeedFull = { loadPrints(o, item, ObjectPrints.keys(item.id, format, 0, full = true, grey = o.wantsGrey)) }
+            o.onNeedGrey = { loadPrints(o, item, ObjectPrints.greyKeys(item.id, format, 0, full = o.full)) }
             o.placeAt(x[item.row], if (item.row == 0) LINE_TOP else LINE_BOTTOM, DEPTH / 2 - o.d / 2 - 6f)
             centres[i] = x[item.row] + o.w / 2
             rows[i] = item.row
             x[item.row] += o.w + GAP
             shelf += o
-            loadPrints(o, item, tier = 0)
+            loadPrints(o, item, ObjectPrints.keys(item.id, format, 0))
         }
         model = KitViewerModel(rows, centres)
         val reduced = Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
@@ -223,9 +224,9 @@ class KitViewerActivity : ComponentActivity() {
     private fun tonesOf(item: KitItem, c: CoverColors? = colorKey(item)?.let { colors[it] }): Tones =
         Tones.of(item.id, item.title, c?.vivid, c?.average)
 
-    private fun loadPrints(obj: KitObject3d, item: KitItem, tier: Int, full: Boolean = false) {
-        // What the pool has goes on the object now; the rest once the box art is in and they are drawn.
-        ObjectPrints.load(core, obj, ObjectPrints.keys(item.id, obj.format, tier, full)) { missing, show ->
+    /** Loads [keys] onto [obj]: what the pool has now, the rest once the box art is in and they are drawn. */
+    private fun loadPrints(obj: KitObject3d, item: KitItem, keys: List<PrintKey>) {
+        ObjectPrints.load(core, obj, keys) { missing, show ->
             lifecycleScope.launch {
                 val art = artOf(item).await()
                 val shot = if (missing.any { it.kind == PrintKind.BACK }) snapOf(item).await() else null
@@ -334,9 +335,9 @@ class KitViewerActivity : ComponentActivity() {
                 val o = KitObject3d.make(screen, item.id, item.title, format, px, tonesOf(item))
                 o.placeAt(106f - o.w / 2, 197f + 1f, 0f)
                 tt = o; ttFor = state.selected; ttApplied = null
-                loadPrints(o, item, tier = 1)
-                // The turntable shows every side: the full prints now, not on the first turn.
-                o.onNeedFull = { loadPrints(o, item, tier = 1, full = true) }
+                // The turntable shows every side: the full prints now (one load), not on the first turn.
+                o.onNeedFull = { loadPrints(o, item, ObjectPrints.keys(item.id, format, 1, full = true, grey = o.wantsGrey)) }
+                o.onNeedGrey = { loadPrints(o, item, ObjectPrints.greyKeys(item.id, format, 1, full = o.full)) }
                 o.ensureFull()
             }
             val o = tt ?: return

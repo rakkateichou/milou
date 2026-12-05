@@ -41,15 +41,17 @@ object ObjectPrints {
     }
 
     /**
-     * The prints an object of [format] shows at [tier]: the front set (cover, its grey copy, spine; a jewel case's
-     * hinge strip), and with [full] what an object that opens or turns round also shows (d-kit.js `tier` 2: the back,
-     * the inside, the medium). A cartridge: its label and grey label, end label and the format's face; with [full]
-     * its sticker and the format's back.
+     * The prints an object of [format] shows at [tier]: the front set (cover, spine; a jewel case's hinge strip), and
+     * with [full] what an object that opens or turns round also shows (d-kit.js `tier` 2: the back, the inside, the
+     * medium). A cartridge: its label, end label and the format's face; with [full] its sticker and the format's back.
+     * With [grey] (the game downloads or is queued: [KitObject3d.wantsGrey]) the grey copies too: the cover's, a
+     * card's label's, a cartridge's label's. They are as large as the colour ones and show only during a download,
+     * so a shelf doesn't keep them (three-d §5.5).
      */
-    fun keys(gameId: String, format: KitFormat, tier: Int, full: Boolean = false): List<PrintKey> = buildList {
+    fun keys(gameId: String, format: KitFormat, tier: Int, full: Boolean = false, grey: Boolean = false): List<PrintKey> = buildList {
         if (format.kind == ObjectKind.CART) {
             add(PrintKey(gameId, PrintKind.LABEL, tier))
-            add(PrintKey(gameId, PrintKind.LABEL_GREY, tier))
+            if (grey) add(PrintKey(gameId, PrintKind.LABEL_GREY, tier))
             add(PrintKey(gameId, PrintKind.SPINE, tier))
             add(shared(PrintKind.CART_FACE, format, tier))
             if (full) {
@@ -59,7 +61,7 @@ object ObjectPrints {
             return@buildList
         }
         add(PrintKey(gameId, PrintKind.COVER, tier))
-        add(PrintKey(gameId, PrintKind.COVER_GREY, tier))
+        if (grey) add(PrintKey(gameId, PrintKind.COVER_GREY, tier))
         add(PrintKey(gameId, PrintKind.SPINE, tier))
         if (format.kind == ObjectKind.JEWEL) add(shared(PrintKind.HINGE, format, tier))
         if (!full) return@buildList
@@ -73,13 +75,17 @@ object ObjectPrints {
             }
             MediumKind.CARD -> {
                 add(PrintKey(gameId, PrintKind.LABEL, tier))
-                add(PrintKey(gameId, PrintKind.LABEL_GREY, tier))
+                if (grey) add(PrintKey(gameId, PrintKind.LABEL_GREY, tier))
                 add(shared(PrintKind.MEDIUM_BACK, format, tier))
             }
             MediumKind.NONE -> Unit
         }
         if (format.medium != MediumKind.NONE) add(shared(PrintKind.SHADOW, format, tier))
     }
+
+    /** The grey copies of [keys] with [full]: what an object loads when its download starts ([KitObject3d.onNeedGrey]). */
+    fun greyKeys(gameId: String, format: KitFormat, tier: Int, full: Boolean = false): List<PrintKey> =
+        keys(gameId, format, tier, full, grey = true).filter { it.kind.grey }
 
     /**
      * Draws [keys] for an object [w] x [h] x [d] dp at [px] dp per mm (its medium built [mz] times larger); [art] null

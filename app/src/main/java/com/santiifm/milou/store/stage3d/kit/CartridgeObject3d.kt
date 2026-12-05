@@ -51,7 +51,7 @@ class CartridgeObject3d(
     private val stickerMi = mi(core.material(Store3dCore.Finish.MATTE_PRINT, core.white, linearRgba(CartridgePrints.STICKER)))
     private val plainLabel = linearRgba(tones.ph)
     private val labelMi = mi(core.material(Store3dCore.Finish.MATTE_PRINT, core.white, plainLabel))
-    private val greyMi = mi(core.material(Store3dCore.Finish.MATTE_PRINT, core.white, linearRgba(0xFF2A2A2E.toInt())))
+    private val greyMi = mi(core.material(Store3dCore.Finish.MATTE_PRINT, core.white, GREY_PLAIN))
     private val edgeMi = mi(core.material(Store3dCore.Finish.UNLIT_FADE, null))
     private val veilMi = mi(core.material(Store3dCore.Finish.UNLIT_FADE, null, VEIL))
     private val ringFMi = mi(core.material(Store3dCore.Finish.UNLIT_FADE, null))
@@ -125,6 +125,10 @@ class CartridgeObject3d(
             // A case's prints: never on a cartridge.
             else -> Unit
         }
+    }
+
+    override fun unmap(key: PrintKey) {
+        if (key.kind == PrintKind.LABEL_GREY) plainOn(greyMi, GREY_PLAIN)
     }
 
     override fun advance(frameTimeNanos: Long): Boolean {
