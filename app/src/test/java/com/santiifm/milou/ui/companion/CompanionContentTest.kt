@@ -50,7 +50,8 @@ class CompanionContentTest {
         override fun openDownloads() { downloadsOpened++ }
         override fun hide() { hidden++ }
         override fun act(file: DownloadableFileEntity, action: GameAction) { acted += file.id to action }
-        override fun stop(key: DownloadKey) = Unit
+        val stopped = mutableListOf<DownloadKey>()
+        override fun stop(key: DownloadKey) { stopped += key }
         override fun retry(key: DownloadKey) = Unit
         override fun retryFailed() = Unit
         override fun showTab(detailsId: Long, tab: DetailsTab) { tabs += tab }
@@ -248,6 +249,26 @@ class CompanionContentTest {
         rule.onNodeWithText("Hold to retry failed (1)").assertIsDisplayed()
         rule.onNodeWithText("Free 112.0 GB · Limit none · 3 at a time").assertIsDisplayed()
         rule.onNodeWithText("Done 0 · Failed 1 · Stopped 0").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a queued download in a game page's queue is stopped with a hold, by its own key`() {
+        val queued = DownloadItemModel(
+            "Tetris (World)", "Tetris (World).zip", 0f, 0f, 10_000, 0, DownloadStatus.QUEUED,
+            consoleId = "gameboy_color", queuePosition = 1,
+        )
+        show(
+            CompanionUi(
+                page = CompanionPage.DETAILS,
+                details = CompanionDetails(5, CompanionGame(snakes, null), emptyList(), queueOrder(listOf(queued)), DetailsTab.QUEUE),
+            )
+        )
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithContentDescription("Hold to stop").performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(700)
+        rule.onRoot().performTouchInput { up() }
+        rule.mainClock.advanceTimeBy(100)
+        assertEquals(listOf(DownloadKey("gameboy_color", "Tetris (World).zip", "GAME")), actions.stopped)
     }
 
     @Test

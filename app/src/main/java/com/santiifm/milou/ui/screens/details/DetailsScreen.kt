@@ -57,6 +57,7 @@ import androidx.navigation.NavController
 import com.santiifm.milou.R
 import com.santiifm.milou.data.local.entity.DownloadableFileEntity
 import com.santiifm.milou.data.local.entity.splitBars
+import com.santiifm.milou.data.model.DownloadItemModel
 import com.santiifm.milou.data.model.DownloadStatus
 import com.santiifm.milou.data.service.DownloadKey
 import com.santiifm.milou.ui.input.focusRing
@@ -193,28 +194,19 @@ fun DetailsScreen(
 
                 // Download state and actions
                 if (download != null) {
-                    when (download.status) {
-                        DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING, DownloadStatus.UNZIPPING, DownloadStatus.COPYING -> {
-                            Text(
-                                when (download.status) {
-                                    // A queued download shows as one at 0 %, as before it had its own status.
-                                    DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING -> "Downloading ${(download.progress * 100).toInt()}% · ${"%.1f".format(download.downloadSpeed)} MB/s"
-                                    DownloadStatus.UNZIPPING -> "Extracting…"
-                                    else -> "Installing…"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+                    val line = progressLine(download)
+                    when {
+                        line != null -> {
+                            Text(line, style = MaterialTheme.typography.bodySmall)
                             LinearProgressIndicator(progress = { download.progress }, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
                         }
-                        DownloadStatus.FAILED -> Text("Failed: ${download.message ?: "unknown error"}", color = MaterialTheme.colorScheme.error)
-                        DownloadStatus.COMPLETED -> download.message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
-                        else -> {}
+                        download.status == DownloadStatus.FAILED -> Text("Failed: ${download.message ?: "unknown error"}", color = MaterialTheme.colorScheme.error)
+                        download.status == DownloadStatus.COMPLETED -> download.message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
                     }
                 }
 
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val busy = download?.status == DownloadStatus.QUEUED || download?.status == DownloadStatus.DOWNLOADING ||
-                        download?.status == DownloadStatus.UNZIPPING || download?.status == DownloadStatus.COPYING
+                    val busy = download != null && progressLine(download) != null
                     // While busy the buttons look disabled and do nothing, but stay enabled: a disabled button
                     // drops the D-pad focus, which lands in the navigation rail and stays there after the download.
                     val dimmed = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
@@ -278,6 +270,18 @@ fun DetailsScreen(
 
 /** Material buttons are pills: the focus outline follows their shape. */
 private val PillShape = RoundedCornerShape(50)
+
+/**
+ * The line under a download in progress, or null when it isn't in progress. A queued download reads as one at 0 %,
+ * as it did before it had its own status.
+ */
+internal fun progressLine(download: DownloadItemModel): String? = when (download.status) {
+    DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING ->
+        "Downloading ${(download.progress * 100).toInt()}% · ${"%.1f".format(download.downloadSpeed)} MB/s"
+    DownloadStatus.UNZIPPING -> "Extracting…"
+    DownloadStatus.COPYING -> "Installing…"
+    else -> null
+}
 
 @Composable
 private fun Fact(text: String) {

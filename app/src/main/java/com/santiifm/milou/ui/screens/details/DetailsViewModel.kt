@@ -74,13 +74,7 @@ class DetailsViewModel @Inject constructor(
         val file = repository.file(id) ?: run { _state.value = DetailsUiState(notFound = true); return }
         val platform = locator.platformFor(file.consoleId)
         val versions = repository.versions(file)
-        val info = RomName.parse(file.leafName)
-        val discs = if (info.disc > 0) {
-            val base = RomName.multiDiscBaseName(info.baseName)
-            // Each disc once (a disc and its twin from the console's other source install to the same place).
-            val all = versions.filter { it.disc > 0 && RomName.multiDiscBaseName(it.name).equals(base, ignoreCase = true) }
-            DownloadKey.oneSourceEach(all, file.contentType).sortedBy { it.disc }
-        } else emptyList()
+        val discs = discsOf(file, versions)
         val root = settings.libraryRoot.first()
         _state.value = DetailsUiState(
             file = file,
@@ -115,4 +109,16 @@ class DetailsViewModel @Inject constructor(
             load()
         }
     }
+}
+
+/**
+ * The discs of a multi-disc [file] among its [versions], in order. Each disc once, from [file]'s source when it has
+ * the disc: a disc and its twin from the console's other source install to the same place ("All 6 discs" for 3).
+ */
+internal fun discsOf(file: DownloadableFileEntity, versions: List<DownloadableFileEntity>): List<DownloadableFileEntity> {
+    val info = RomName.parse(file.leafName)
+    if (info.disc <= 0) return emptyList()
+    val base = RomName.multiDiscBaseName(info.baseName)
+    val all = versions.filter { it.disc > 0 && RomName.multiDiscBaseName(it.name).equals(base, ignoreCase = true) }
+    return DownloadKey.oneSourceEach(all, file.contentType).sortedBy { it.disc }
 }

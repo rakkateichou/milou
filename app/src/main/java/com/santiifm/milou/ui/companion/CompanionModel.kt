@@ -112,8 +112,7 @@ data class StatusLine(
 fun statusLine(download: DownloadItemModel?, inLibrary: Boolean, firstPath: String?, addedOutside: Boolean): StatusLine {
     if (download != null) {
         when (download.status) {
-            // A queued download reads as one at 0 %, as before it had its own status (the old screens get no new
-            // wording; the store says "Up next").
+            // A queued download reads as one at 0 %, as before it had its own status: the old screens get no new wording.
             DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING ->
                 return StatusLine(downloadingText(download), tone = StatusTone.BUSY, progress = download.progress)
             DownloadStatus.UNZIPPING -> return StatusLine("Extracting…", tone = StatusTone.BUSY, progress = download.progress)

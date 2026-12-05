@@ -139,6 +139,27 @@ class DownloadQueueTest {
     }
 
     @Test
+    fun `a download stopped and started again at once stays queued when the stopped run ends`() = runTest {
+        val s = setup(limit = 1)
+        val a = catalogFile("A")
+        s.queue.start(a, s.downloads.workFor(a))
+        startDelayPasses()
+        assertEquals(DownloadStatus.DOWNLOADING, s.tracker.entryOf(a).status)
+
+        // Stop, then Download again before the stopped run has ended.
+        s.queue.cancel(DownloadKey.of(a))
+        assertTrue(s.queue.start(a, s.downloads.workFor(a)))
+        runCurrent()
+        assertEquals("the stopped run doesn't stop the new one's entry", DownloadStatus.QUEUED, s.tracker.entryOf(a).status)
+        assertEquals(DownloadQueue.QUEUED, s.store.rows.getValue(DownloadKey.of(a)).state)
+        assertTrue(DownloadKey.of(a) in s.queue)
+
+        startDelayPasses()
+        assertEquals(DownloadStatus.DOWNLOADING, s.tracker.entryOf(a).status)
+        assertEquals(listOf(DownloadKey.of(a), DownloadKey.of(a)), s.downloads.ran)
+    }
+
+    @Test
     fun `a download already queued or running isn't started twice`() = runTest {
         val s = setup(limit = 1)
         val a = catalogFile("A")
