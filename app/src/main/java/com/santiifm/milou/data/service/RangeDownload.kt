@@ -313,10 +313,11 @@ suspend fun copyUntilStopped(
  * download owns.
  *
  * Whatever needs the finished file after DownloadService.installIntoLibrary returns must take it out of here first:
- * performHttpDownloadToLibrary deletes the part right after the install, whether it succeeded or not, and the next
- * restoreQueue prunes it once the download has left the list (a finished one leaves the saved queue). The folder is in
- * `cacheDir`, which Android may also clear when storage runs low. An install deferred to later (the PS Vita "ready to
- * install" queue, #26) moves the PKG to `filesDir` before installIntoLibrary returns.
+ * performHttpDownloadToLibrary deletes the part right after the install, whether it succeeded or not (a Stop that came
+ * before the install wrote anything keeps it for Retry), and the next restoreQueue prunes it once the download has
+ * left the list (a finished one leaves the saved queue). The folder is in `cacheDir`, which Android may also clear when
+ * storage runs low. An install deferred to later (the PS Vita "ready to install" queue, #26) moves the PKG to
+ * `filesDir` before installIntoLibrary returns.
  */
 class HttpPartials(private val dir: File) {
 

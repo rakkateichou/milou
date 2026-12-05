@@ -16,7 +16,12 @@ import com.santiifm.milou.data.local.entity.InstallEntity
 import com.santiifm.milou.data.local.entity.leafName
 import com.santiifm.milou.data.repository.SettingsRepository
 import com.santiifm.milou.util.FileSizeFormat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import net.sf.sevenzipjbinding.ExtractAskMode
@@ -65,20 +70,41 @@ class LibraryInstaller @Inject constructor(
     private val scanner: LibraryScanner,
     private val notifier: FrontendNotifier,
 ) {
+    /**
+     * Installs [file], downloaded to [source]. A Stop (the caller's cancellation) counts until the install starts
+     * writing, and is thrown on as it is: the download was stopped, not failed. From there the copy can't be stopped
+     * anyway, so the install runs to its end and the caller learns how it ended. A Stop during the copy used to make it
+     * fail with "...was cancelled" when it came to record the files, or discard what it returned: either way the game
+     * was in the library with no install row, so Remove couldn't take it out again.
+     */
     suspend fun install(
         file: DownloadableFileEntity,
         source: File,
         onProgress: (Float) -> Unit = {},
-    ): InstallOutcome = withContext(Dispatchers.IO) {
-        try {
-            installInternal(file, source, onProgress)
-        } catch (e: Throwable) {
-            Log.e(TAG, "Install of ${file.fileName} failed: ${e.message}", e)
-            InstallOutcome.Failed(e.message ?: e.javaClass.simpleName)
+    ): InstallOutcome {
+        val caller = currentCoroutineContext()[Job]
+        // NonCancellable on the caller's own dispatcher, and only then IO: coming back to a dispatcher other than the
+        // block's is cancellable, and would drop what the install returned once the caller was stopped.
+        return withContext(NonCancellable) {
+            withContext(Dispatchers.IO) {
+                try {
+                    installInternal(file, source, onProgress, beforeWriting = { caller?.ensureActive() })
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    Log.e(TAG, "Install of ${file.fileName} failed: ${e.message}", e)
+                    InstallOutcome.Failed(e.message ?: e.javaClass.simpleName)
+                }
+            }
         }
     }
 
-    private suspend fun installInternal(file: DownloadableFileEntity, source: File, onProgress: (Float) -> Unit): InstallOutcome {
+    private suspend fun installInternal(
+        file: DownloadableFileEntity,
+        source: File,
+        onProgress: (Float) -> Unit,
+        beforeWriting: () -> Unit,
+    ): InstallOutcome {
         val root = locator.root()
         val platform = locator.platformFor(file.consoleId)
         val leaf = file.leafName
@@ -92,6 +118,7 @@ class LibraryInstaller @Inject constructor(
         val layout = runCatching { DiscLayout.valueOf(settings.discLayout.first()) }.getOrDefault(DiscLayout.SUBFOLDER)
         val plan = InstallPlanner.plan(platform, leaf, entries, keepZip, layout)
         Log.i(TAG, "Plan for $leaf on ${platform?.id}: $plan")
+        beforeWriting()
 
         val written = ArrayList<File>()
         val base: File

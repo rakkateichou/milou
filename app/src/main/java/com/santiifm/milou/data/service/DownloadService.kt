@@ -23,6 +23,7 @@ import com.santiifm.milou.util.Constants
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -30,6 +31,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.InputStream
@@ -252,7 +254,8 @@ class DownloadService @Inject constructor(
                 installIntoLibrary(file, internalFile)
                 internalFile.delete()
                 TorrentCache.pruneEmptyDirs(internalFile.parentFile, File(context.cacheDir, "torrent_data"))
-                torrentDownloadService.finishDownload(file)
+                // An install a Stop came too late for has its entry COMPLETED: no cancellation may turn it STOPPED.
+                withContext(NonCancellable) { torrentDownloadService.finishDownload(file) }
                 checkServiceLifecycle()
                 return
             }
@@ -296,6 +299,8 @@ class DownloadService @Inject constructor(
             succeed(file, null)
             checkServiceLifecycle()
 
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e // Milou r: stopped (waiting for the disk, or before the install wrote anything), not failed
         } catch (e: Exception) {
             Log.e(TAG, "Error processing torrent file for ${file.fileName}: ${e.message}", e)
             fail(file, e.message)
@@ -320,7 +325,8 @@ class DownloadService @Inject constructor(
     /**
      * Milou r: in library mode HTTP downloads go to the cache first, then into the library. The cache file continues
      * where an earlier attempt, a Stop or a restart left it, and must be the catalog's file before it is installed
-     * ([RangeDownload]); it is deleted once installed (or the install failed), and kept for Retry otherwise.
+     * ([RangeDownload]); it is deleted once installed (or the install failed), and kept for Retry otherwise, also
+     * when a Stop came before the install wrote anything.
      */
     private suspend fun performHttpDownloadToLibrary(file: DownloadableFileEntity) {
         var speedLimit = settingsRepository.limitSpeed.first()
@@ -334,11 +340,8 @@ class DownloadService @Inject constructor(
             speedLimitJob.cancel()
         }
         if (queue.isStopped()) return
-        try {
-            installIntoLibrary(file, part)
-        } finally {
-            httpPartials.delete(file.downloadUrl)
-        }
+        installIntoLibrary(file, part)
+        httpPartials.delete(file.downloadUrl)
     }
 
     private suspend fun performHttpDownloadAttempt(file: DownloadableFileEntity) {

@@ -8,14 +8,19 @@ import com.santiifm.milou.data.library.LibraryInstaller
 import com.santiifm.milou.data.library.LibraryLocator
 import com.santiifm.milou.data.library.LibraryScanner
 import com.santiifm.milou.data.local.MilouDatabase
+import com.santiifm.milou.data.local.dao.LibraryDao
 import com.santiifm.milou.data.local.entity.ConsoleEntity
 import com.santiifm.milou.data.local.entity.DownloadableFileEntity
+import com.santiifm.milou.data.local.entity.InstallEntity
 import com.santiifm.milou.data.local.entity.ManufacturerEntity
 import com.santiifm.milou.data.local.entity.QueueEntity
 import com.santiifm.milou.data.local.entity.leafName
 import com.santiifm.milou.data.local.entity.withRomInfo
 import com.santiifm.milou.data.model.DownloadStatus
 import com.santiifm.milou.data.repository.ConsoleRepository
+import com.santiifm.milou.data.repository.SettingsRepository
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -72,7 +77,11 @@ class DownloadServiceTest {
 
     private fun server(body: ByteArray = this.body) = FileServer(body).also { servers += it }
 
-    private fun service(): DownloadService {
+    /** The service; its installer can have its own [installerDao] and [installerSettings] (the Stop tests'). */
+    private fun service(
+        installerDao: LibraryDao = db.libraryDao(),
+        installerSettings: SettingsRepository = settings,
+    ): DownloadService {
         // Library mode needs the all-files grant (LibraryLocator.hasAllFilesAccess), which Environment checks against
         // the first shared storage volume: there has to be one.
         ShadowEnvironment.addExternalDir(tmp.newFolder("storage").absolutePath)
@@ -83,7 +92,7 @@ class DownloadServiceTest {
         val locator = LibraryLocator(app, settings, consoleDao)
         val scanner = LibraryScanner(locator, consoleDao, db.libraryDao())
         val installer = LibraryInstaller(
-            locator, settings, db.libraryDao(), db.browseDao(), consoleDao, scanner, FrontendNotifier(app),
+            locator, installerSettings, installerDao, db.browseDao(), consoleDao, scanner, FrontendNotifier(app),
         )
         return DownloadService(
             app, settings, ArchiveExtractorService(), DownloadSpeedController(settings), DownloadHttpClient(), tracker,
@@ -228,6 +237,61 @@ class DownloadServiceTest {
         // for MB/s, it only held back downloads faster than 100 MB/s, and this one ended at once.
         assertTrue("took ${"%.2f".format(seconds)} s after the stall", seconds >= 1.0)
         assertArrayEquals(body, File(roms, "gba/Slow (USA).gba").readBytes())
+    }
+
+    @Test
+    fun `a Stop during the library copy, which it can't stop, leaves the game installed and recorded`() {
+        val server = server()
+        val game = httpFile("Copied (USA).gba", server.url, body.size.toLong())
+        catalog(game)
+        lateinit var service: DownloadService
+        // The copy blocks, so a Stop during it is first seen where the install records the files it wrote.
+        val stopping = object : LibraryDao by db.libraryDao() {
+            override suspend fun putInstall(install: InstallEntity) {
+                service.cancelDownload(DownloadKey.of(game))
+                Thread.sleep(300) // the STOPPED that DownloadService sends after the Stop lands, as during a long copy
+                db.libraryDao().putInstall(install)
+            }
+        }
+        service = service(installerDao = stopping)
+
+        service.startDownload(game)
+        waitFor("the run to end") { startedServices().lastOrNull() == DownloadForegroundService.ACTION_STOP_SERVICE }
+
+        // The install's record was cancelled, and what the install returned dropped: the download showed STOPPED (a
+        // torrent's FAILED, "...was cancelled") with the game in the library and no install row, so Remove couldn't
+        // take it out again.
+        assertEquals(DownloadStatus.COMPLETED, statusOf(game))
+        assertEquals("Installed: gba/Copied (USA).gba", tracker.getDownloads().single().message)
+        assertArrayEquals(body, File(roms, "gba/Copied (USA).gba").readBytes())
+        assertTrue("recorded", runBlocking { db.libraryDao().install(GBA, "Copied (USA).gba") } != null)
+        waitFor("the part to go") { !partials.of(game.downloadUrl, game.leafName).parentFile!!.exists() }
+    }
+
+    @Test
+    fun `a Stop as the install begins stops the download, and its part stays for Retry`() {
+        val server = server()
+        val game = httpFile("Early (USA).gba", server.url, body.size.toLong())
+        catalog(game)
+        lateinit var service: DownloadService
+        // The install reads its settings before it writes anything: the Stop comes there.
+        val stopping = object : SettingsRepository by settings {
+            override val keepZip: Flow<Boolean> = flow {
+                service.cancelDownload(DownloadKey.of(game))
+                emit(true)
+            }
+        }
+        service = service(installerSettings = stopping)
+
+        service.startDownload(game)
+        waitFor("the run to end") { startedServices().lastOrNull() == DownloadForegroundService.ACTION_STOP_SERVICE }
+        Thread.sleep(100)
+
+        // Its part was deleted with the Stop, so Retry downloaded the whole file again.
+        assertEquals(DownloadStatus.STOPPED, statusOf(game))
+        assertEquals(body.size.toLong(), partials.of(game.downloadUrl, game.leafName).length())
+        assertFalse(File(roms, "gba/Early (USA).gba").exists())
+        assertTrue("not recorded", runBlocking { db.libraryDao().install(GBA, "Early (USA).gba") } == null)
     }
 
     @Test
