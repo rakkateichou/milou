@@ -56,6 +56,8 @@ import com.santiifm.milou.data.local.entity.DownloadableFileEntity
 import com.santiifm.milou.data.local.entity.splitBars
 import com.santiifm.milou.data.model.DownloadItemModel
 import com.santiifm.milou.data.model.DownloadStatus
+import com.santiifm.milou.data.service.DownloadKey
+import com.santiifm.milou.data.service.key
 import com.santiifm.milou.ui.screens.browse.StatusBadge
 import com.santiifm.milou.ui.screens.browse.flagLabels
 import com.santiifm.milou.ui.screens.browse.subtitle
@@ -74,7 +76,7 @@ internal fun BrowsePanel(ui: CompanionUi, actions: CompanionActions, cover: Cove
     if (game == null) {
         NothingSelected(ui.queue.filter(::needsAttention), actions)
     } else {
-        BrowseGame(game, ui.queue.filter { needsAttention(it) && it.fileName != game.file.fileName }, actions, cover)
+        BrowseGame(game, ui.queue.filter { needsAttention(it) && it.key != DownloadKey.of(game.file) }, actions, cover)
     }
 }
 
@@ -155,7 +157,7 @@ private fun GameCover(game: CompanionGame, cover: CoverSlot, onClick: () -> Unit
     Box(modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)) {
         cover(game.file, game.facts.label, false, Modifier.fillMaxSize())
         StatusBadge(game.facts.inLibrary, game.download, Modifier.align(Alignment.TopEnd).padding(6.dp))
-        val busy = game.download?.takeIf { isActive(it.status) }
+        val busy = game.download?.takeIf { isBusy(it.status) }
         if (busy != null) {
             LinearProgressIndicator(
                 progress = { busy.progress },
@@ -286,7 +288,7 @@ internal fun DetailsPanel(ui: CompanionUi, actions: CompanionActions, cover: Cov
                 DetailsTab.QUEUE -> RememberedList(details.id, DetailsTab.QUEUE, details.queueStart, actions) { state ->
                     if (details.queue.isEmpty()) EmptyList("Nothing else in the queue.")
                     else LazyColumn(state = state, verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxSize()) {
-                        items(details.queue, key = { it.fileName }) { QueueRow(it, actions) }
+                        items(details.queue, key = { it.key.toString() }) { QueueRow(it, actions) }
                     }
                 }
             }
@@ -369,7 +371,7 @@ private fun VersionRow(version: CompanionVersion, actions: CompanionActions) {
             Box(Modifier.width(56.dp), contentAlignment = Alignment.Center) {
                 val download = version.download
                 when {
-                    download != null && isActive(download.status) -> Text(
+                    download != null && isBusy(download.status) -> Text(
                         "${(download.progress * 100).toInt()}%",
                         style = MaterialTheme.typography.labelLarge,
                         color = busyColor(),
@@ -405,10 +407,10 @@ private fun QueueRow(item: DownloadItemModel, actions: CompanionActions) {
             }
             Box(Modifier.width(56.dp), contentAlignment = Alignment.Center) {
                 when (item.status) {
-                    DownloadStatus.DOWNLOADING, DownloadStatus.UNZIPPING ->
-                        HoldIconButton(R.drawable.ic_stop, "Hold to stop", onHeld = { actions.stop(item.fileName) })
+                    DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING, DownloadStatus.UNZIPPING ->
+                        HoldIconButton(R.drawable.ic_stop, "Hold to stop", onHeld = { actions.stop(item.key) })
                     DownloadStatus.FAILED, DownloadStatus.STOPPED ->
-                        HoldIconButton(R.drawable.ic_retry, "Hold to retry", onHeld = { actions.retry(item.fileName) })
+                        HoldIconButton(R.drawable.ic_retry, "Hold to retry", onHeld = { actions.retry(item.key) })
                     else -> {}
                 }
             }
@@ -591,7 +593,7 @@ private fun StripRow(item: DownloadItemModel) {
             modifier = Modifier.weight(1f),
         )
         Spacer(Modifier.width(8.dp))
-        if (isActive(item.status)) {
+        if (isBusy(item.status)) {
             LinearProgressIndicator(progress = { item.progress }, modifier = Modifier.width(64.dp).height(4.dp))
             Spacer(Modifier.width(8.dp))
         }
@@ -607,7 +609,8 @@ private fun StripRow(item: DownloadItemModel) {
 @Composable
 private fun StatusDot(status: DownloadStatus) {
     val color = when (status) {
-        DownloadStatus.DOWNLOADING, DownloadStatus.UNZIPPING, DownloadStatus.COPYING -> MaterialTheme.colorScheme.secondary
+        DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING, DownloadStatus.UNZIPPING, DownloadStatus.COPYING ->
+            MaterialTheme.colorScheme.secondary
         DownloadStatus.FAILED -> MaterialTheme.colorScheme.error
         DownloadStatus.STOPPED -> MaterialTheme.colorScheme.outline
         DownloadStatus.COMPLETED -> MaterialTheme.colorScheme.primary

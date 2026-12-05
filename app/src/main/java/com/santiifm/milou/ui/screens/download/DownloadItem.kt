@@ -28,6 +28,7 @@ import com.santiifm.milou.R
 import com.santiifm.milou.data.model.DownloadItemModel
 import com.santiifm.milou.data.model.DownloadStatus
 import com.santiifm.milou.data.model.getStatusAssets
+import com.santiifm.milou.data.service.key
 import com.santiifm.milou.ui.input.focusRing
 import com.santiifm.milou.util.FileParsingUtils
 import com.santiifm.milou.util.iconColorFor
@@ -96,14 +97,15 @@ fun DownloadItem(
                 assets.availableStatusIcons.forEachIndexed { index, icon ->
                     val onClick: suspend () -> Unit = {
                         when (item.status) {
-                            DownloadStatus.DOWNLOADING -> if (index == 0) viewModel.cancelDownload(item.fileName)
+                            DownloadStatus.QUEUED, // Milou r
+                            DownloadStatus.DOWNLOADING -> if (index == 0) viewModel.cancelDownload(item.key)
                             DownloadStatus.COPYING -> { /* no actions during copy */ }
-                            DownloadStatus.UNZIPPING -> if (index == 0) viewModel.cancelDownload(item.fileName)
+                            DownloadStatus.UNZIPPING -> if (index == 0) viewModel.cancelDownload(item.key)
                             DownloadStatus.COMPLETED,
                             DownloadStatus.STOPPED,
                             DownloadStatus.FAILED -> when (index) {
-                                0 -> viewModel.retryDownload(item.fileName)
-                                1 -> viewModel.deleteDownloadWithConfirmation(item.fileName, true)
+                                0 -> viewModel.retryDownload(item.key)
+                                1 -> viewModel.deleteDownloadWithConfirmation(item.key, true)
                             }
                         }
                     }
@@ -137,7 +139,7 @@ fun DownloadItem(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-        } else if (item.status == DownloadStatus.DOWNLOADING) {
+        } else if (item.status == DownloadStatus.DOWNLOADING || item.status == DownloadStatus.QUEUED) { // Milou r: waits at 0
             Spacer(modifier = Modifier.width(8.dp))
 
             LinearProgressIndicator(

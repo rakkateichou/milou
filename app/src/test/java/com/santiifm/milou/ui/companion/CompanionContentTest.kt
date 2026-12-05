@@ -31,6 +31,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import com.santiifm.milou.data.service.DownloadKey
 
 /** The companion's pages at the size of the Thor's bottom screen, with fake actions. */
 @RunWith(RobolectricTestRunner::class)
@@ -49,8 +50,8 @@ class CompanionContentTest {
         override fun openDownloads() { downloadsOpened++ }
         override fun hide() { hidden++ }
         override fun act(file: DownloadableFileEntity, action: GameAction) { acted += file.id to action }
-        override fun stop(fileName: String) = Unit
-        override fun retry(fileName: String) = Unit
+        override fun stop(key: DownloadKey) = Unit
+        override fun retry(key: DownloadKey) = Unit
         override fun retryFailed() = Unit
         override fun showTab(detailsId: Long, tab: DetailsTab) { tabs += tab }
         override fun listScrolled(detailsId: Long, tab: DetailsTab, firstVisible: Int) = Unit

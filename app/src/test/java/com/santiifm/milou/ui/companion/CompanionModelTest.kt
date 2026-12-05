@@ -3,6 +3,7 @@ package com.santiifm.milou.ui.companion
 import android.view.Display
 import com.santiifm.milou.data.model.DownloadItemModel
 import com.santiifm.milou.data.model.DownloadStatus
+import com.santiifm.milou.data.service.DownloadKey
 import com.santiifm.milou.ui.screens.browse.SEARCH_HINT
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -205,8 +206,32 @@ class CompanionModelTest {
             listOf("copying", "downloading", "failed", "stopped", "done2", "done1"),
             queueOrder(list).map { it.name },
         )
-        assertEquals(listOf("copying", "failed", "stopped"), queueOrder(list, exclude = "downloading.zip", max = 3).map { it.name })
+        assertEquals(listOf("copying", "failed", "stopped"), queueOrder(list, exclude = DownloadKey("", "downloading.zip", "GAME"), max = 3).map { it.name })
         assertTrue(queueOrder(emptyList()).isEmpty())
+    }
+
+    @Test
+    fun `a queued download reads as one waiting at 0 %, isn't counted as active, and lists after the active ones`() {
+        val mb = 1L shl 20
+        val queued = item("q", DownloadStatus.QUEUED, size = 66 * mb)
+        // The wording it had when it waited as DOWNLOADING at 0 %: the old screens get no new text.
+        assertEquals(StatusLine("Downloading 0% · 0.0 MB/s", tone = StatusTone.BUSY, progress = 0f), statusLine(queued, false, null, false))
+        assertEquals("0% · 0.0 MB/s", shortStatus(queued))
+        assertEquals("it can be stopped while it waits", GameAction.CANCEL, gameAction(false, queued))
+        assertTrue(stillApplies(GameAction.CANCEL, queued))
+        assertFalse(stillApplies(GameAction.DOWNLOAD, queued))
+        assertTrue("listed with the running ones", needsAttention(queued))
+
+        val list = listOf(
+            item("second", DownloadStatus.QUEUED).copy(queuePosition = 2),
+            item("failed", DownloadStatus.FAILED),
+            item("next", DownloadStatus.QUEUED).copy(queuePosition = 1),
+            item("downloading", DownloadStatus.DOWNLOADING, size = 10 * mb, done = 5 * mb),
+        )
+        assertEquals("the badge counts what runs", 1, activeCount(list))
+        assertEquals(1, downloadTotals(list).active)
+        assertEquals("a queued file's bytes aren't in the totals yet", 10 * mb, downloadTotals(list).totalBytes)
+        assertEquals(listOf("downloading", "next", "second", "failed"), queueOrder(list).map { it.name })
     }
 
     @Test

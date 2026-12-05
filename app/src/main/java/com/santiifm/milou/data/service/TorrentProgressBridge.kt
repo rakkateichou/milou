@@ -35,24 +35,25 @@ class TorrentProgressBridge @Inject constructor(
     )
 
     // Single map replaces the old separate `tracked` (fileName→index) and `handles` (fileName→handle).
-    private val tracked = mutableMapOf<String, TrackedFile>()
+    // Milou r: keyed by DownloadKey: two consoles can have a file of the same name.
+    private val tracked = mutableMapOf<DownloadKey, TrackedFile>()
     // Polling runs on IO — avoids JNI calls on the main thread.
     private val scope = CoroutineScope(Dispatchers.IO + Job())
     private var pollingJob: Job? = null
 
-    fun trackDownload(fileName: String, fileIndex: Int, handle: TorrentHandle) {
+    fun trackDownload(key: DownloadKey, fileIndex: Int, handle: TorrentHandle) {
         // Read expectedSize outside the lock to avoid holding the monitor during a JNI call.
         val expectedSize = handle.torrentFile()?.files()?.fileSize(fileIndex) ?: 0L
         synchronized(this) {
-            tracked[fileName] = TrackedFile(fileIndex, handle, expectedSize)
+            tracked[key] = TrackedFile(fileIndex, handle, expectedSize)
             startPolling()
         }
-        Log.d(TAG, "Tracking $fileName at index $fileIndex")
+        Log.d(TAG, "Tracking $key at index $fileIndex")
     }
 
-    fun untrackDownload(fileName: String, fileIndex: Int) {
+    fun untrackDownload(key: DownloadKey, fileIndex: Int) {
         synchronized(this) {
-            tracked.remove(fileName)
+            tracked.remove(key)
             if (tracked.isEmpty()) stopPolling()
         }
     }
@@ -76,10 +77,10 @@ class TorrentProgressBridge @Inject constructor(
         // Snapshot under lock so we never hold the monitor during JNI calls. libtorrent alert
         // callbacks (onTorrentFinished etc.) also acquire this lock, so holding it while calling
         // native methods risks a deadlock.
-        val snapshot: Map<String, TrackedFile>
+        val snapshot: Map<DownloadKey, TrackedFile>
         synchronized(this) { snapshot = tracked.toMap() }
 
-        snapshot.forEach { (fileName, info) ->
+        snapshot.forEach { (key, info) ->
             val handle = info.handle
             if (!handle.isValid) return@forEach
 
@@ -99,24 +100,24 @@ class TorrentProgressBridge @Inject constructor(
                              state == org.libtorrent4j.TorrentStatus.State.CHECKING_RESUME_DATA
             val isFinished = TorrentFiles.isComplete(fileProgressBytes, info.fileIndex, total)
 
-            val currentItem = progressTracker.downloads.value.find { it.fileName == fileName }
+            val currentItem = progressTracker.downloads.value.find { it.key == key }
             val currentStatus = currentItem?.status
 
             when {
                 isFinished && currentStatus != DownloadStatus.COMPLETED &&
                 currentStatus != DownloadStatus.UNZIPPING -> {
-                    progressTracker.updateDownloadStatus(fileName, DownloadStatus.COMPLETED)
+                    progressTracker.updateDownloadStatus(key, DownloadStatus.COMPLETED)
                 }
                 isChecking -> {
                     if (currentStatus != DownloadStatus.DOWNLOADING)
-                        progressTracker.updateDownloadStatus(fileName, DownloadStatus.DOWNLOADING)
+                        progressTracker.updateDownloadStatus(key, DownloadStatus.DOWNLOADING)
                 }
                 !isFinished && !isChecking && currentStatus != DownloadStatus.DOWNLOADING -> {
-                    progressTracker.updateDownloadStatus(fileName, DownloadStatus.DOWNLOADING)
+                    progressTracker.updateDownloadStatus(key, DownloadStatus.DOWNLOADING)
                 }
             }
 
-            progressTracker.updateDownloadProgress(fileName, progress, speedMBs, downloaded)
+            progressTracker.updateDownloadProgress(key, progress, speedMBs, downloaded)
         }
     }
 
@@ -152,7 +153,7 @@ class TorrentProgressBridge @Inject constructor(
 
     private fun onTorrentFinished(alert: TorrentFinishedAlert) {
         val handle = alert.handle() ?: return
-        val snapshot: Map<String, TrackedFile>
+        val snapshot: Map<DownloadKey, TrackedFile>
         synchronized(this) { snapshot = tracked.toMap() }
         // Milou r: libtorrent also posts this when the torrent had nothing wanted (all files ignored right after
         // the metadata came in). That alert can arrive just after a file is tracked, so only files whose own
@@ -166,7 +167,7 @@ class TorrentProgressBridge @Inject constructor(
                 }
             }
             .forEach { (fn, _) ->
-                val currentItem = progressTracker.downloads.value.find { it.fileName == fn }
+                val currentItem = progressTracker.downloads.value.find { it.key == fn }
                 if (currentItem?.status != DownloadStatus.UNZIPPING &&
                     currentItem?.status != DownloadStatus.COMPLETED) {
                     progressTracker.updateDownloadStatus(fn, DownloadStatus.COMPLETED)
@@ -178,7 +179,7 @@ class TorrentProgressBridge @Inject constructor(
     private fun onFileError(alert: FileErrorAlert) {
         val handle = alert.handle() ?: return
         Log.e(TAG, "File error: ${alert.message()}")
-        val snapshot: Map<String, TrackedFile>
+        val snapshot: Map<DownloadKey, TrackedFile>
         synchronized(this) { snapshot = tracked.toMap() }
         snapshot.entries
             .filter { (_, info) -> info.handle.infoHash() == handle.infoHash() }
@@ -188,7 +189,7 @@ class TorrentProgressBridge @Inject constructor(
     private fun onTorrentError(alert: TorrentErrorAlert) {
         val handle = alert.handle() ?: return
         Log.e(TAG, "Torrent error: ${alert.message()}")
-        val snapshot: Map<String, TrackedFile>
+        val snapshot: Map<DownloadKey, TrackedFile>
         synchronized(this) { snapshot = tracked.toMap() }
         snapshot.entries
             .filter { (_, info) -> info.handle.infoHash() == handle.infoHash() }

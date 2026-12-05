@@ -16,7 +16,9 @@ import com.santiifm.milou.data.model.DownloadItemModel
 import com.santiifm.milou.data.repository.BrowseRepository
 import com.santiifm.milou.data.repository.ConsoleRepository
 import com.santiifm.milou.data.repository.SettingsRepository
+import com.santiifm.milou.data.service.DownloadKey
 import com.santiifm.milou.data.service.DownloadService
+import com.santiifm.milou.data.service.key
 import com.santiifm.milou.data.state.RescanStateHolder
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.FlowPreview
@@ -70,9 +72,9 @@ class BrowseViewModel @Inject constructor(
     private val _state = MutableStateFlow(BrowseUiState())
     val state: StateFlow<BrowseUiState> = _state.asStateFlow()
 
-    /** Downloads by file name, for progress on the cards. */
-    val downloads: StateFlow<Map<String, DownloadItemModel>> = downloadService.downloads
-        .map { list -> list.associateBy { it.fileName } }
+    /** Downloads by key (console, file, source), for progress on the cards. */
+    val downloads: StateFlow<Map<DownloadKey, DownloadItemModel>> = downloadService.downloads
+        .map { list -> list.associateBy { it.key } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     private val spec = MutableStateFlow<FilterSpec?>(null)

@@ -50,11 +50,14 @@ interface LibraryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun putQueue(entry: QueueEntity)
 
-    @Query("UPDATE download_queue SET state = :state, message = :message WHERE consoleId = :consoleId AND fileName = :fileName")
-    suspend fun setQueueState(consoleId: String, fileName: String, state: String, message: String?)
+    @Query(
+        "UPDATE download_queue SET state = :state, message = :message " +
+            "WHERE consoleId = :consoleId AND fileName = :fileName AND source = :source"
+    )
+    suspend fun setQueueState(consoleId: String, fileName: String, source: String, state: String, message: String?)
 
-    @Query("DELETE FROM download_queue WHERE consoleId = :consoleId AND fileName = :fileName")
-    suspend fun deleteQueue(consoleId: String, fileName: String)
+    @Query("DELETE FROM download_queue WHERE consoleId = :consoleId AND fileName = :fileName AND source = :source")
+    suspend fun deleteQueue(consoleId: String, fileName: String, source: String)
 
     @Query("SELECT * FROM download_queue WHERE state IN ('QUEUED', 'ACTIVE') ORDER BY addedAt ASC")
     suspend fun pendingQueue(): List<QueueEntity>

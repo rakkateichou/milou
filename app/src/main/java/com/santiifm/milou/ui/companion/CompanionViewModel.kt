@@ -13,7 +13,9 @@ import com.santiifm.milou.data.model.DownloadStatus
 import com.santiifm.milou.data.repository.BrowseRepository
 import com.santiifm.milou.data.repository.ConsoleRepository
 import com.santiifm.milou.data.repository.SettingsRepository
+import com.santiifm.milou.data.service.DownloadKey
 import com.santiifm.milou.data.service.DownloadService
+import com.santiifm.milou.data.service.key
 import com.santiifm.milou.data.state.RescanStateHolder
 import com.santiifm.milou.util.Constants
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -75,8 +77,8 @@ interface CompanionActions {
     fun hide()
     /** A hold on a game's or a version's button. Does nothing if the download has moved on meanwhile. */
     fun act(file: DownloadableFileEntity, action: GameAction)
-    fun stop(fileName: String)
-    fun retry(fileName: String)
+    fun stop(key: DownloadKey)
+    fun retry(key: DownloadKey)
     fun retryFailed()
     fun showTab(detailsId: Long, tab: DetailsTab)
     fun listScrolled(detailsId: Long, tab: DetailsTab, firstVisible: Int)
@@ -168,15 +170,15 @@ internal fun companionUi(
     concurrent: Int,
     freeBytes: Long?,
 ): CompanionUi {
-    val byName = downloads.associateBy { it.fileName }
+    val byKey = downloads.associateBy { it.key }
     val detailsUi = details?.let { d ->
-        val versions = d.versions.map { CompanionVersion(it, byName[it.file.fileName]) }
+        val versions = d.versions.map { CompanionVersion(it, byKey[DownloadKey.of(it.file)]) }
         val tab = memory.tabs[d.id] ?: if (versions.isNotEmpty()) DetailsTab.VERSIONS else DetailsTab.QUEUE
         CompanionDetails(
             id = d.id,
-            game = d.game?.let { CompanionGame(it, byName[it.file.fileName]) },
+            game = d.game?.let { CompanionGame(it, byKey[DownloadKey.of(it.file)]) },
             versions = versions,
-            queue = queueOrder(downloads, exclude = d.game?.file?.fileName),
+            queue = queueOrder(downloads, exclude = d.game?.file?.let(DownloadKey::of)),
             tab = tab,
             versionsStart = memory.starts[d.id to DetailsTab.VERSIONS] ?: 0,
             queueStart = memory.starts[d.id to DetailsTab.QUEUE] ?: 0,
@@ -188,7 +190,7 @@ internal fun companionUi(
         rescan = rescan,
         totals = downloadTotals(downloads),
         queue = queueOrder(downloads),
-        game = browse?.let { CompanionGame(it, byName[it.file.fileName]) },
+        game = browse?.let { CompanionGame(it, byKey[DownloadKey.of(it.file)]) },
         details = detailsUi,
         freeBytes = freeBytes,
         limitKbs = limitKbs,
@@ -338,25 +340,26 @@ class CompanionViewModel @Inject constructor(
     override fun hide() = hiding.hide()
 
     override fun act(file: DownloadableFileEntity, action: GameAction) {
-        if (!stillApplies(action, download(file.fileName))) return
+        val key = DownloadKey.of(file)
+        if (!stillApplies(action, download(key))) return
         when (action) {
             GameAction.DOWNLOAD, GameAction.DOWNLOAD_AGAIN -> downloadService.startDownload(file)
-            GameAction.CANCEL -> downloadService.cancelDownload(file.fileName)
-            GameAction.RETRY -> downloadService.retryDownload(file.fileName)
+            GameAction.CANCEL -> downloadService.cancelDownload(key)
+            GameAction.RETRY -> downloadService.retryDownload(key)
             GameAction.BUSY -> Unit
         }
     }
 
-    override fun stop(fileName: String) {
-        // Stopping a finished download would mark it stopped: only what's still running.
-        if (stillApplies(GameAction.CANCEL, download(fileName))) downloadService.cancelDownload(fileName)
+    override fun stop(key: DownloadKey) {
+        // Stopping a finished download would mark it stopped: only what's still running or queued.
+        if (stillApplies(GameAction.CANCEL, download(key))) downloadService.cancelDownload(key)
     }
 
-    override fun retry(fileName: String) = downloadService.retryDownload(fileName)
+    override fun retry(key: DownloadKey) = downloadService.retryDownload(key)
 
     override fun retryFailed() {
         downloadService.getDownloads().filter { it.status == DownloadStatus.FAILED }
-            .forEach { downloadService.retryDownload(it.fileName) }
+            .forEach { downloadService.retryDownload(it.key) }
     }
 
     override fun showTab(detailsId: Long, tab: DetailsTab) {
@@ -367,7 +370,7 @@ class CompanionViewModel @Inject constructor(
         memory.update { it.copy(starts = it.starts + ((detailsId to tab) to firstVisible)) }
     }
 
-    private fun download(fileName: String) = downloadService.getDownloads().firstOrNull { it.fileName == fileName }
+    private fun download(key: DownloadKey) = downloadService.getDownloads().firstOrNull { it.key == key }
 
     private suspend fun loadDetails(id: Long): DetailsFacts {
         val file = repository.file(id) ?: return DetailsFacts(id, null, emptyList())

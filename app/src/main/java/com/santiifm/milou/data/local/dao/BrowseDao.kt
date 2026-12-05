@@ -40,6 +40,16 @@ interface BrowseDao {
     @Query("SELECT * FROM downloadable_files WHERE consoleId = :consoleId AND fileName = :fileName LIMIT 1")
     suspend fun byFileName(consoleId: String, fileName: String): DownloadableFileEntity?
 
+    /**
+     * A saved queue entry's file: the one from its [source] (contentType), else its twin from the console's GAME
+     * source, else one from any source.
+     */
+    @Query(
+        "SELECT * FROM downloadable_files WHERE consoleId = :consoleId AND fileName = :fileName " +
+            "ORDER BY contentType = :source DESC, contentType = 'GAME' DESC, id ASC LIMIT 1"
+    )
+    suspend fun queuedFile(consoleId: String, fileName: String, source: String): DownloadableFileEntity?
+
     /** Every version of a game: same console, same title (regions, revisions, discs, translations...). */
     @Query(
         """SELECT * FROM downloadable_files WHERE consoleId = :consoleId AND title = :title COLLATE NOCASE

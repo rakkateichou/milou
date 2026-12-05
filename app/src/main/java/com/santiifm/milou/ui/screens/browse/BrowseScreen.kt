@@ -89,6 +89,7 @@ import com.santiifm.milou.data.local.entity.leafName
 import com.santiifm.milou.data.local.entity.splitBars
 import com.santiifm.milou.data.model.DownloadItemModel
 import com.santiifm.milou.data.model.DownloadStatus
+import com.santiifm.milou.data.service.DownloadKey
 import com.santiifm.milou.ui.companion.LocalCompanion
 import com.santiifm.milou.ui.input.GamepadShortcutHandler
 import com.santiifm.milou.ui.input.focusRing
@@ -333,7 +334,7 @@ private fun ResultsGrid(
     focusGen: Int,
     cards: CardFocusMemory,
     onFocus: (BrowseRow, Boolean) -> Unit,
-    downloads: Map<String, DownloadItemModel>,
+    downloads: Map<DownloadKey, DownloadItemModel>,
     labels: Map<String, String>,
     viewModel: BrowseViewModel,
     open: (DownloadableFileEntity) -> Unit,
@@ -351,7 +352,7 @@ private fun ResultsGrid(
         modifier = Modifier.fillMaxSize(),
     ) {
         items(state.rows, key = { it.file.id }) { row ->
-            GameCard(row, downloads[row.file.fileName], labels[row.file.consoleId] ?: "", open, isFirst = row === state.rows.firstOrNull(), focusGen, cards, onFocus)
+            GameCard(row, downloads[DownloadKey.of(row.file)], labels[row.file.consoleId] ?: "", open, isFirst = row === state.rows.firstOrNull(), focusGen, cards, onFocus)
         }
     }
 }
@@ -363,7 +364,7 @@ private fun ResultsList(
     focusGen: Int,
     cards: CardFocusMemory,
     onFocus: (BrowseRow, Boolean) -> Unit,
-    downloads: Map<String, DownloadItemModel>,
+    downloads: Map<DownloadKey, DownloadItemModel>,
     labels: Map<String, String>,
     viewModel: BrowseViewModel,
     open: (DownloadableFileEntity) -> Unit,
@@ -379,7 +380,7 @@ private fun ResultsList(
         modifier = Modifier.fillMaxSize(),
     ) {
         items(state.rows, key = { it.file.id }) { row ->
-            GameRow(row, downloads[row.file.fileName], labels[row.file.consoleId] ?: "", open, isFirst = row === state.rows.firstOrNull(), focusGen, cards, onFocus)
+            GameRow(row, downloads[DownloadKey.of(row.file)], labels[row.file.consoleId] ?: "", open, isFirst = row === state.rows.firstOrNull(), focusGen, cards, onFocus)
         }
     }
 }
@@ -542,7 +543,8 @@ internal fun coverBadge(inLibrary: Boolean, download: DownloadItemModel?, colors
     val progress = download?.progress ?: 0f
     val (text, container) = when {
         status == DownloadStatus.FAILED -> "Failed" to colors.error
-        status == DownloadStatus.DOWNLOADING -> "${(progress * 100).toInt()}%" to colors.secondary
+        // A queued download shows as one at 0 %, as before it had its own status.
+        status == DownloadStatus.DOWNLOADING || status == DownloadStatus.QUEUED -> "${(progress * 100).toInt()}%" to colors.secondary
         status == DownloadStatus.UNZIPPING || status == DownloadStatus.COPYING -> "Installing" to colors.secondary
         inLibrary || status == DownloadStatus.COMPLETED -> "✓ In library" to colors.primary
         else -> return null
@@ -562,7 +564,7 @@ internal fun contrast(a: Color, b: Color): Float {
 private fun DownloadBar(download: DownloadItemModel?, modifier: Modifier) {
     if (download == null) return
     when (download.status) {
-        DownloadStatus.DOWNLOADING, DownloadStatus.UNZIPPING, DownloadStatus.COPYING ->
+        DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING, DownloadStatus.UNZIPPING, DownloadStatus.COPYING ->
             LinearProgressIndicator(progress = { download.progress }, modifier = modifier.fillMaxWidth().height(4.dp))
         else -> {}
     }

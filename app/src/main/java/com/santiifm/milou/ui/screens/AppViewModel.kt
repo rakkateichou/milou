@@ -3,8 +3,8 @@ package com.santiifm.milou.ui.screens
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.santiifm.milou.data.library.LibraryScanner
-import com.santiifm.milou.data.model.DownloadStatus
 import com.santiifm.milou.data.service.DownloadService
+import com.santiifm.milou.ui.companion.activeCount
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -21,8 +21,9 @@ class AppViewModel @Inject constructor(
 ) : ViewModel() {
     private var started = false
 
+    /** Downloads running now; queued ones aren't counted. */
     val activeDownloads: StateFlow<Int> = downloadService.downloads
-        .map { list -> list.count { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.UNZIPPING || it.status == DownloadStatus.COPYING } }
+        .map(::activeCount)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     fun onStart() {

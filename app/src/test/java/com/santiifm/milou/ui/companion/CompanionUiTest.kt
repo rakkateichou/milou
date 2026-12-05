@@ -12,7 +12,8 @@ import org.junit.Test
 /** How the companion's state is put together from the view model's inputs. */
 class CompanionUiTest {
     private fun file(id: Long) = DownloadableFileEntity(id = id, name = "Game $id", fileName = "game$id.zip", consoleId = "gba", downloadUrl = "")
-    private fun download(id: Long, status: DownloadStatus) = DownloadItemModel("Game $id", "game$id.zip", 0f, 0f, 0, 0, status)
+    private fun download(id: Long, status: DownloadStatus) =
+        DownloadItemModel("Game $id", "game$id.zip", 0f, 0f, 0, 0, status, consoleId = "gba")
 
     private fun ui(
         page: CompanionPage = CompanionPage.DETAILS,
@@ -30,6 +31,18 @@ class CompanionUiTest {
         assertEquals(GameAction.CANCEL, u.game!!.action)
         assertEquals(1, u.totals.active)
         assertEquals(1, u.totals.failed)
+    }
+
+    @Test
+    fun `a download of the same file name for another console or from another source isn't the game's`() {
+        val gbc = download(5, DownloadStatus.DOWNLOADING).copy(consoleId = "gbc")
+        val raTwin = download(5, DownloadStatus.FAILED).copy(source = "RETROACHIEVEMENTS")
+        val u = ui(CompanionPage.BROWSE, listOf(gbc, raTwin), browse = GameFacts(file(5), "GBA", false))
+        assertNull(u.game!!.download)
+        assertEquals(GameAction.DOWNLOAD, u.game!!.action)
+
+        val details = DetailsFacts(5, GameFacts(file(5), "GBA", false), versions = emptyList())
+        assertEquals("both stay in its queue", 2, ui(downloads = listOf(gbc, raTwin), details = details).details!!.queue.size)
     }
 
     @Test

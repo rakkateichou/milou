@@ -33,6 +33,7 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowDisplayManager
 import org.robolectric.shadows.ShadowWindowManagerImpl
+import com.santiifm.milou.data.service.DownloadKey
 
 /**
  * The companion's window: never focusable, the whole display, the activity's owners, its own saved-state key. On
@@ -139,8 +140,8 @@ class CompanionPresentationTest {
         override fun openDownloads() = Unit
         override fun hide() = Unit
         override fun act(file: com.santiifm.milou.data.local.entity.DownloadableFileEntity, action: GameAction) = Unit
-        override fun stop(fileName: String) = Unit
-        override fun retry(fileName: String) = Unit
+        override fun stop(key: DownloadKey) = Unit
+        override fun retry(key: DownloadKey) = Unit
         override fun retryFailed() = Unit
         override fun showTab(detailsId: Long, tab: DetailsTab) = Unit
         override fun listScrolled(detailsId: Long, tab: DetailsTab, firstVisible: Int) = Unit

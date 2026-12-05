@@ -57,6 +57,8 @@ class CoverBadgeTest {
     fun `what the badges say`() {
         val colors = schemes().getValue("light")
         assertEquals("62%", coverBadge(false, download(DownloadStatus.DOWNLOADING), colors)?.text)
+        // A queued download waits at 0 %, and its card says so as it did before it had its own status.
+        assertEquals("0%", coverBadge(true, download(DownloadStatus.QUEUED).copy(progress = 0f), colors)?.text)
         assertEquals("Installing", coverBadge(true, download(DownloadStatus.COPYING), colors)?.text)
         assertEquals("Failed", coverBadge(true, download(DownloadStatus.FAILED), colors)?.text)
         assertEquals("✓ In library", coverBadge(true, null, colors)?.text)

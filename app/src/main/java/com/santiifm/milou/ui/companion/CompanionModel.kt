@@ -3,6 +3,8 @@ package com.santiifm.milou.ui.companion
 import android.view.Display
 import com.santiifm.milou.data.model.DownloadItemModel
 import com.santiifm.milou.data.model.DownloadStatus
+import com.santiifm.milou.data.service.DownloadKey
+import com.santiifm.milou.data.service.key
 import com.santiifm.milou.ui.navigation.NavRoutes
 import com.santiifm.milou.ui.screens.browse.BROWSE_HINT
 import com.santiifm.milou.ui.screens.browse.SEARCH_HINT
@@ -75,7 +77,7 @@ enum class GameAction(val label: String) {
 
 fun gameAction(inLibrary: Boolean, download: DownloadItemModel?): GameAction = when (download?.status) {
     null -> if (inLibrary) GameAction.DOWNLOAD_AGAIN else GameAction.DOWNLOAD
-    DownloadStatus.DOWNLOADING, DownloadStatus.UNZIPPING -> GameAction.CANCEL
+    DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING, DownloadStatus.UNZIPPING -> GameAction.CANCEL
     DownloadStatus.COPYING -> GameAction.BUSY
     DownloadStatus.FAILED, DownloadStatus.STOPPED -> GameAction.RETRY
     DownloadStatus.COMPLETED -> GameAction.DOWNLOAD_AGAIN
@@ -84,7 +86,8 @@ fun gameAction(inLibrary: Boolean, download: DownloadItemModel?): GameAction = w
 /** Whether [action] still fits the download's state now (a hold takes 600 ms; the download may have moved on). */
 fun stillApplies(action: GameAction, download: DownloadItemModel?): Boolean = when (action) {
     GameAction.DOWNLOAD, GameAction.DOWNLOAD_AGAIN -> download == null || download.status == DownloadStatus.COMPLETED
-    GameAction.CANCEL -> download?.status == DownloadStatus.DOWNLOADING || download?.status == DownloadStatus.UNZIPPING
+    GameAction.CANCEL -> download?.status == DownloadStatus.QUEUED || download?.status == DownloadStatus.DOWNLOADING ||
+        download?.status == DownloadStatus.UNZIPPING
     GameAction.RETRY -> download?.status == DownloadStatus.FAILED || download?.status == DownloadStatus.STOPPED
     GameAction.BUSY -> false
 }
@@ -109,7 +112,9 @@ data class StatusLine(
 fun statusLine(download: DownloadItemModel?, inLibrary: Boolean, firstPath: String?, addedOutside: Boolean): StatusLine {
     if (download != null) {
         when (download.status) {
-            DownloadStatus.DOWNLOADING ->
+            // A queued download reads as one at 0 %, as before it had its own status (the old screens get no new
+            // wording; the store says "Up next").
+            DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING ->
                 return StatusLine(downloadingText(download), tone = StatusTone.BUSY, progress = download.progress)
             DownloadStatus.UNZIPPING -> return StatusLine("Extracting…", tone = StatusTone.BUSY, progress = download.progress)
             DownloadStatus.COPYING -> return StatusLine("Installing…", tone = StatusTone.BUSY, progress = download.progress)
@@ -134,7 +139,7 @@ fun queueStatusLine(item: DownloadItemModel): StatusLine =
 fun shortStatus(item: DownloadItemModel): String {
     val percent = "${(item.progress * 100).toInt()}%"
     return when (item.status) {
-        DownloadStatus.DOWNLOADING -> "$percent · ${formatSpeed(item.downloadSpeed)}"
+        DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING -> "$percent · ${formatSpeed(item.downloadSpeed)}"
         DownloadStatus.UNZIPPING -> "Extracting $percent"
         DownloadStatus.COPYING -> "Installing $percent"
         DownloadStatus.FAILED -> "Failed"
@@ -159,8 +164,15 @@ fun bytesOf(done: Long, total: Long): String {
     return if (a.substringAfterLast(' ') == unit) "${a.substringBeforeLast(' ')} of $b" else "$a of $b"
 }
 
+/** Downloading, extracting or copying: what the downloads badge counts. A queued download isn't active yet. */
 fun isActive(status: DownloadStatus) =
     status == DownloadStatus.DOWNLOADING || status == DownloadStatus.UNZIPPING || status == DownloadStatus.COPYING
+
+/** Active or waiting its turn: shown with a progress bar. */
+fun isBusy(status: DownloadStatus) = isActive(status) || status == DownloadStatus.QUEUED
+
+/** The number on the downloads badge. */
+fun activeCount(list: List<DownloadItemModel>) = list.count { isActive(it.status) }
 
 /** The Downloads page's figures. */
 data class DownloadTotals(
@@ -202,7 +214,7 @@ fun downloadTotals(list: List<DownloadItemModel>): DownloadTotals {
     val eta = if (speed > 0f) (remaining / (speed * 1024f * 1024f)).toLong() else null
     return DownloadTotals(
         speed = speed,
-        active = list.count { isActive(it.status) },
+        active = activeCount(list),
         doneBytes = doneBytes,
         totalBytes = totalBytes,
         etaSeconds = eta,
@@ -228,22 +240,24 @@ fun storageLine(freeBytes: Long?, limitKbs: Float, concurrent: Int): String {
 }
 
 /**
- * The download queue as the companion lists it: active first, then failed, stopped, and finished ones newest first.
- * [exclude] leaves one file out (the game already shown above the list).
+ * The download queue as the companion lists it: active first, then queued ones in their order, failed, stopped, and
+ * finished ones newest first. [exclude] leaves one download out (the game already shown above the list).
  */
-fun queueOrder(list: List<DownloadItemModel>, exclude: String? = null, max: Int = Int.MAX_VALUE): List<DownloadItemModel> {
-    val items = list.filter { it.fileName != exclude }
+fun queueOrder(list: List<DownloadItemModel>, exclude: DownloadKey? = null, max: Int = Int.MAX_VALUE): List<DownloadItemModel> {
+    val items = list.filter { it.key != exclude }
     fun rank(s: DownloadStatus) = when (s) {
         DownloadStatus.DOWNLOADING, DownloadStatus.UNZIPPING, DownloadStatus.COPYING -> 0
-        DownloadStatus.FAILED -> 1
-        DownloadStatus.STOPPED -> 2
-        DownloadStatus.COMPLETED -> 3
+        DownloadStatus.QUEUED -> 1
+        DownloadStatus.FAILED -> 2
+        DownloadStatus.STOPPED -> 3
+        DownloadStatus.COMPLETED -> 4
     }
     // The tracker adds new entries at the end: reversed, the finished ones come newest first.
-    val open = items.filter { it.status != DownloadStatus.COMPLETED }.sortedBy { rank(it.status) }
+    val open = items.filter { it.status != DownloadStatus.COMPLETED }
+        .sortedWith(compareBy({ rank(it.status) }, { it.queuePosition }))
     val finished = items.filter { it.status == DownloadStatus.COMPLETED }.asReversed()
     return (open + finished).take(max)
 }
 
 /** The downloads worth a glance from the Browse page: what's running and what failed. */
-fun needsAttention(item: DownloadItemModel) = isActive(item.status) || item.status == DownloadStatus.FAILED
+fun needsAttention(item: DownloadItemModel) = isBusy(item.status) || item.status == DownloadStatus.FAILED

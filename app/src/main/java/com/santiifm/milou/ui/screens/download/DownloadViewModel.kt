@@ -3,6 +3,7 @@ package com.santiifm.milou.ui.screens.download
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.santiifm.milou.data.model.DownloadItemModel
+import com.santiifm.milou.data.service.DownloadKey
 import com.santiifm.milou.data.repository.DownloadRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,43 +19,43 @@ class DownloadViewModel @Inject constructor(
 
     val downloads: StateFlow<List<DownloadItemModel>> = repository.downloads
     
-    private val _showDeleteConfirmation = MutableStateFlow<String?>(null)
-    val showDeleteConfirmation: StateFlow<String?> = _showDeleteConfirmation.asStateFlow()
+    private val _showDeleteConfirmation = MutableStateFlow<DownloadKey?>(null)
+    val showDeleteConfirmation: StateFlow<DownloadKey?> = _showDeleteConfirmation.asStateFlow()
 
-    fun cancelDownload(fileName: String) {
+    fun cancelDownload(key: DownloadKey) {
         viewModelScope.launch {
-            repository.cancelDownload(fileName)
+            repository.cancelDownload(key)
         }
     }
 
-    fun retryDownload(fileName: String) {
+    fun retryDownload(key: DownloadKey) {
         viewModelScope.launch { 
-            repository.retryDownload(fileName) 
+            repository.retryDownload(key) 
         }
     }
 
-    fun deleteDownload(fileName: String, deleteFile: Boolean = false) {
+    fun deleteDownload(key: DownloadKey, deleteFile: Boolean = false) {
         viewModelScope.launch { 
-            repository.deleteDownload(fileName, deleteFile) 
+            repository.deleteDownload(key, deleteFile) 
         }
     }
     
-    fun deleteDownloadWithConfirmation(fileName: String, isCompleted: Boolean) {
+    fun deleteDownloadWithConfirmation(key: DownloadKey, isCompleted: Boolean) {
         if (isCompleted) {
-            _showDeleteConfirmation.value = fileName
+            _showDeleteConfirmation.value = key
         } else {
-            deleteDownload(fileName, deleteFile = false)
+            deleteDownload(key, deleteFile = false)
         }
     }
     
-    fun confirmDeleteKeepFile(fileName: String) {
+    fun confirmDeleteKeepFile(key: DownloadKey) {
         _showDeleteConfirmation.value = null
-        deleteDownload(fileName, deleteFile = false)
+        deleteDownload(key, deleteFile = false)
     }
     
-    fun confirmDeleteRemoveFile(fileName: String) {
+    fun confirmDeleteRemoveFile(key: DownloadKey) {
         _showDeleteConfirmation.value = null
-        deleteDownload(fileName, deleteFile = true)
+        deleteDownload(key, deleteFile = true)
     }
     
     fun cancelDeleteConfirmation() {

@@ -33,15 +33,19 @@ data class InstallEntity(
 )
 
 /**
- * The download queue, kept across restarts so unfinished downloads resume. Keyed by console and file name rather
- * than by row id, because rescanning a source re-creates its rows.
+ * The download queue, kept across restarts so unfinished downloads resume. Keyed by console, file name and source
+ * (see [com.santiifm.milou.data.service.DownloadKey]) rather than by row id, because rescanning a source re-creates
+ * its rows.
  */
-@Entity(tableName = "download_queue", primaryKeys = ["consoleId", "fileName"])
+@Entity(tableName = "download_queue", primaryKeys = ["consoleId", "fileName", "source"])
 data class QueueEntity(
     val consoleId: String,
     val fileName: String,
+    /** The queue's order: oldest first. */
     val addedAt: Long,
     /** QUEUED, ACTIVE, DONE, FAILED or STOPPED. */
     val state: String,
     val message: String? = null,
+    /** The file's contentType (GAME, RETROACHIEVEMENTS, ...): which of its console's sources it comes from. Since v5. */
+    val source: String = "GAME",
 )

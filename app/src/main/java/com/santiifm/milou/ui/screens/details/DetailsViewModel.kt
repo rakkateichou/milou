@@ -17,7 +17,9 @@ import com.santiifm.milou.data.model.DownloadItemModel
 import com.santiifm.milou.data.repository.BrowseRepository
 import com.santiifm.milou.data.repository.ConsoleRepository
 import com.santiifm.milou.data.repository.SettingsRepository
+import com.santiifm.milou.data.service.DownloadKey
 import com.santiifm.milou.data.service.DownloadService
+import com.santiifm.milou.data.service.key
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -60,8 +62,8 @@ class DetailsViewModel @Inject constructor(
     private val _state = MutableStateFlow(DetailsUiState())
     val state: StateFlow<DetailsUiState> = _state.asStateFlow()
 
-    val downloads: StateFlow<Map<String, DownloadItemModel>> = downloadService.downloads
-        .map { list -> list.associateBy { it.fileName } }
+    val downloads: StateFlow<Map<DownloadKey, DownloadItemModel>> = downloadService.downloads
+        .map { list -> list.associateBy { it.key } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     init {
@@ -75,7 +77,9 @@ class DetailsViewModel @Inject constructor(
         val info = RomName.parse(file.leafName)
         val discs = if (info.disc > 0) {
             val base = RomName.multiDiscBaseName(info.baseName)
-            versions.filter { it.disc > 0 && RomName.multiDiscBaseName(it.name).equals(base, ignoreCase = true) }.sortedBy { it.disc }
+            // Each disc once (a disc and its twin from the console's other source install to the same place).
+            val all = versions.filter { it.disc > 0 && RomName.multiDiscBaseName(it.name).equals(base, ignoreCase = true) }
+            DownloadKey.oneSourceEach(all, file.contentType).sortedBy { it.disc }
         } else emptyList()
         val root = settings.libraryRoot.first()
         _state.value = DetailsUiState(
@@ -107,7 +111,7 @@ class DetailsViewModel @Inject constructor(
     fun uninstall() {
         val file = _state.value.file ?: return
         viewModelScope.launch {
-            if (installer.uninstall(file)) downloadService.markRemoved(file.fileName)
+            if (installer.uninstall(file)) downloadService.markRemoved(file)
             load()
         }
     }

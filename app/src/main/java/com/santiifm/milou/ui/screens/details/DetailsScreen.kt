@@ -58,6 +58,7 @@ import com.santiifm.milou.R
 import com.santiifm.milou.data.local.entity.DownloadableFileEntity
 import com.santiifm.milou.data.local.entity.splitBars
 import com.santiifm.milou.data.model.DownloadStatus
+import com.santiifm.milou.data.service.DownloadKey
 import com.santiifm.milou.ui.input.focusRing
 import com.santiifm.milou.ui.input.rememberDialogStartFocus
 import com.santiifm.milou.ui.navigation.NavRoutes
@@ -83,7 +84,7 @@ fun DetailsScreen(
         return
     }
 
-    val download = downloads[file.fileName]
+    val download = downloads[DownloadKey.of(file)]
     val primaryFocus = remember { FocusRequester() }
     // With a D-pad, start on the main button (in touch mode buttons can't take focus: wait for a key press).
     val inputMode = LocalInputModeManager.current.inputMode
@@ -193,10 +194,11 @@ fun DetailsScreen(
                 // Download state and actions
                 if (download != null) {
                     when (download.status) {
-                        DownloadStatus.DOWNLOADING, DownloadStatus.UNZIPPING, DownloadStatus.COPYING -> {
+                        DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING, DownloadStatus.UNZIPPING, DownloadStatus.COPYING -> {
                             Text(
                                 when (download.status) {
-                                    DownloadStatus.DOWNLOADING -> "Downloading ${(download.progress * 100).toInt()}% · ${"%.1f".format(download.downloadSpeed)} MB/s"
+                                    // A queued download shows as one at 0 %, as before it had its own status.
+                                    DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING -> "Downloading ${(download.progress * 100).toInt()}% · ${"%.1f".format(download.downloadSpeed)} MB/s"
                                     DownloadStatus.UNZIPPING -> "Extracting…"
                                     else -> "Installing…"
                                 },
@@ -211,8 +213,8 @@ fun DetailsScreen(
                 }
 
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val busy = download?.status == DownloadStatus.DOWNLOADING || download?.status == DownloadStatus.UNZIPPING ||
-                        download?.status == DownloadStatus.COPYING
+                    val busy = download?.status == DownloadStatus.QUEUED || download?.status == DownloadStatus.DOWNLOADING ||
+                        download?.status == DownloadStatus.UNZIPPING || download?.status == DownloadStatus.COPYING
                     // While busy the buttons look disabled and do nothing, but stay enabled: a disabled button
                     // drops the D-pad focus, which lands in the navigation rail and stays there after the download.
                     val dimmed = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)

@@ -33,33 +33,35 @@ class TorrentDownloadService @Inject constructor(
 
     // Caches file path/size at download-start time so moveTorrentFile can proceed even if the
     // handle is later invalidated (e.g. session stopped during app shutdown before copy finishes).
-    private val fileInfoCache = ConcurrentHashMap<String, TorrentFileInfo>()
+    // Milou r: keyed by DownloadKey: two consoles can have a file of the same name.
+    private val fileInfoCache = ConcurrentHashMap<DownloadKey, TorrentFileInfo>()
 
-    fun getFileInfo(fileName: String): TorrentFileInfo? = fileInfoCache[fileName]
+    fun getFileInfo(key: DownloadKey): TorrentFileInfo? = fileInfoCache[key]
 
     suspend fun startDownload(file: DownloadableFileEntity, requireSafDir: Boolean = true) = withContext(Dispatchers.IO) {
         val magnet = file.torrentMagnet
             ?: throw IllegalArgumentException("No torrentMagnet on ${file.fileName}")
         val fileIndex = file.torrentFileIndex
             ?: throw IllegalArgumentException("No torrentFileIndex on ${file.fileName}")
+        val key = DownloadKey.of(file)
 
         val handle = try {
             registry.getOrFetch(magnet)
         } catch (e: TorrentMetadataTimeoutException) {
             Log.e(TAG, "Metadata timeout: ${e.message}")
-            progressTracker.updateDownloadStatus(file.fileName, DownloadStatus.FAILED)
+            progressTracker.updateDownloadStatus(key, DownloadStatus.FAILED)
             return@withContext
         }
 
         val torrentInfo = handle.torrentFile() ?: run {
             Log.e(TAG, "No TorrentInfo for ${file.fileName}")
-            progressTracker.updateDownloadStatus(file.fileName, DownloadStatus.FAILED)
+            progressTracker.updateDownloadStatus(key, DownloadStatus.FAILED)
             return@withContext
         }
 
         if (fileIndex >= torrentInfo.numFiles()) {
             Log.e(TAG, "fileIndex $fileIndex out of range")
-            progressTracker.updateDownloadStatus(file.fileName, DownloadStatus.FAILED)
+            progressTracker.updateDownloadStatus(key, DownloadStatus.FAILED)
             return@withContext
         }
 
@@ -71,7 +73,7 @@ class TorrentDownloadService @Inject constructor(
             val finalDir = StorageHelper.createDirectory(context, downloadDirUri.toString(), subPath)
             if (finalDir == null) {
                 Log.e(TAG, "Could not create/access download directory")
-                progressTracker.updateDownloadStatus(file.fileName, DownloadStatus.FAILED)
+                progressTracker.updateDownloadStatus(key, DownloadStatus.FAILED)
                 return@withContext
             }
         }
@@ -80,10 +82,10 @@ class TorrentDownloadService @Inject constructor(
         // even if the handle is gone at move time.
         val relativePath = torrentInfo.files().filePath(fileIndex)
         val expectedSize = torrentInfo.files().fileSize(fileIndex)
-        fileInfoCache[file.fileName] = TorrentFileInfo(relativePath, expectedSize)
+        fileInfoCache[key] = TorrentFileInfo(relativePath, expectedSize)
 
         // Track first so getTrackedFileIndicesForHandle includes this file when building priorities.
-        progressBridge.trackDownload(file.fileName, fileIndex, handle)
+        progressBridge.trackDownload(key, fileIndex, handle)
 
         // Build merged priorities: IGNORE all files, then DEFAULT for every file currently tracked
         // from this torrent (including the one we just added). This prevents concurrent startDownload
@@ -114,9 +116,10 @@ class TorrentDownloadService @Inject constructor(
         val magnet = file.torrentMagnet ?: return@withContext
         val fileIndex = file.torrentFileIndex ?: return@withContext
 
-        fileInfoCache.remove(file.fileName)
+        val key = DownloadKey.of(file)
+        fileInfoCache.remove(key)
         val handle = registry.getCachedHandle(magnet)
-        progressBridge.untrackDownload(file.fileName, fileIndex)
+        progressBridge.untrackDownload(key, fileIndex)
 
         val stillTracked = if (handle != null) progressBridge.countTrackedForHandle(handle) else 0
         if (stillTracked == 0) {
@@ -131,9 +134,10 @@ class TorrentDownloadService @Inject constructor(
         val magnet = file.torrentMagnet ?: return@withContext
         val fileIndex = file.torrentFileIndex ?: return@withContext
 
-        fileInfoCache.remove(file.fileName)
+        val key = DownloadKey.of(file)
+        fileInfoCache.remove(key)
         val handle = registry.getCachedHandle(magnet)
-        progressBridge.untrackDownload(file.fileName, fileIndex)
+        progressBridge.untrackDownload(key, fileIndex)
 
         val remainingForThisTorrent = if (handle != null) progressBridge.countTrackedForHandle(handle) else 0
         if (remainingForThisTorrent == 0) {
@@ -143,7 +147,7 @@ class TorrentDownloadService @Inject constructor(
             Log.i(TAG, "Stopped tracking ${file.fileName}, handle kept alive ($remainingForThisTorrent files still active)")
         }
 
-        progressTracker.updateDownloadStatus(file.fileName, DownloadStatus.STOPPED)
+        progressTracker.updateDownloadStatus(key, DownloadStatus.STOPPED)
     }
 
     companion object { private const val TAG = "TorrentDownloadService" }

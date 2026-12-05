@@ -8,7 +8,9 @@ enum class DownloadStatus {
     UNZIPPING,
     COMPLETED,
     FAILED,
-    STOPPED
+    STOPPED,
+    // Milou r: waiting for its turn (a free download slot, then a short start delay); see DownloadQueue.
+    QUEUED
 }
 
 data class StatusAssets(
@@ -45,8 +47,14 @@ data class DownloadItemModel(
     // Milou r: where it was installed, or why it failed.
     val message: String? = null,
     val consoleId: String = "",
+    // Milou r: with consoleId and fileName, which download this is (see DownloadKey), and its place in line while
+    // QUEUED (1 starts next; 0 otherwise).
+    val source: String = "GAME",
+    val queuePosition: Int = 0,
 )
 fun DownloadItemModel.getStatusAssets(): StatusAssets = when (status) {
+    // Milou r: a queued download shows as one that hasn't started yet, as it did before it had its own status.
+    DownloadStatus.QUEUED,
     DownloadStatus.DOWNLOADING ->
         StatusAssets(
             currentStatusIcon = R.drawable.ic_arrow_down,

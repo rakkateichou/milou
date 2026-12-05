@@ -27,7 +27,7 @@ import com.santiifm.milou.data.local.queries.DownloadableFileFts
         ManufacturerEntity::class, ConsoleEntity::class, DownloadableFileEntity::class, FileTagEntity::class,
         DownloadableFileFts::class, LibraryEntryEntity::class, InstallEntity::class, QueueEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true
 )
 abstract class MilouDatabase : RoomDatabase() {

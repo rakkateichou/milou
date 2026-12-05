@@ -2,6 +2,7 @@ package com.santiifm.milou.data.repository
 
 import com.santiifm.milou.data.local.entity.DownloadableFileEntity
 import com.santiifm.milou.data.model.DownloadItemModel
+import com.santiifm.milou.data.service.DownloadKey
 import com.santiifm.milou.data.service.DownloadService
 import kotlinx.coroutines.flow.StateFlow
 import javax.inject.Inject
@@ -22,15 +23,15 @@ class DownloadRepositoryImpl @Inject constructor(
         downloadService.startDownload(file)
     }
 
-    override suspend fun cancelDownload(fileName: String) {
-        downloadService.cancelDownload(fileName)
+    override suspend fun cancelDownload(key: DownloadKey) {
+        downloadService.cancelDownload(key)
     }
 
-    override suspend fun retryDownload(fileName: String) {
-        downloadService.retryDownload(fileName)
+    override suspend fun retryDownload(key: DownloadKey) {
+        downloadService.retryDownload(key)
     }
 
-    override suspend fun deleteDownload(fileName: String, deleteFile: Boolean) {
-        downloadService.deleteDownload(fileName, deleteFile)
+    override suspend fun deleteDownload(key: DownloadKey, deleteFile: Boolean) {
+        downloadService.deleteDownload(key, deleteFile)
     }
 }

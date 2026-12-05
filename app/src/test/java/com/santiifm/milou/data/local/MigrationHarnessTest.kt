@@ -9,6 +9,7 @@ import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.gson.JsonParser
 import com.santiifm.milou.core.naming.RomFlags
+import com.santiifm.milou.data.local.entity.QueueEntity
 import com.santiifm.milou.di.DatabaseModule
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -26,7 +27,6 @@ import org.robolectric.annotation.Config
  * (`app/schemas/.../4.json`) and the owner's real one on the Thor (`milou_db-4-thor.sql`, which went through
  * 2→3→4). Both are filled with rows, run through every migration in [ForkMigrations.ALL] to the current version,
  * validated against that version's exported schema, and opened the way the app opens them ([DatabaseModule]).
- * While the current version is 4 there is nothing to migrate, and Room only compares the schema's identity hash.
  *
  * A migration PR bumps the version, adds its migration to [ForkMigrations.ALL] and commits the new schema; these
  * tests then check the new migration on both databases, and that the rows survive it.
@@ -94,6 +94,47 @@ class MigrationHarnessTest {
         }
     }
 
+    @Test
+    fun `v5 keys the queue by source, from the catalog file each saved entry stands for`() {
+        createThorDatabase(version = 4) { db ->
+            fun file(id: Int, name: String, type: String) = db.execSQL(
+                "INSERT INTO downloadable_files (id, name, fileName, consoleId, downloadUrl, fileSize, fileExtension, " +
+                    "contentType) VALUES (?, ?, ?, ?, ?, 0, 'zip', ?)",
+                arrayOf<Any?>(id, name, "$name.zip", CONSOLE, "magnet:?xt=urn:btih:$type", type),
+            )
+            fun queued(name: String, addedAt: Long, state: String, message: String?) = db.execSQL(
+                "INSERT INTO download_queue (consoleId, fileName, addedAt, state, message) VALUES (?, ?, ?, ?, ?)",
+                arrayOf<Any?>(CONSOLE, "$name.zip", addedAt, state, message),
+            )
+            file(10, "Twin", "RETROACHIEVEMENTS")
+            file(11, "Twin", "GAME")
+            file(12, "Achievements Only", "RETROACHIEVEMENTS")
+            queued("Twin", 2, "ACTIVE", null)
+            queued("Achievements Only", 3, "FAILED", "Not enough space")
+            queued("Gone", 4, "STOPPED", null)
+        }
+
+        val db = DatabaseModule.provideDatabase(context)
+        try {
+            runBlocking {
+                assertEquals(
+                    listOf(
+                        "Twin.zip GAME ACTIVE null",
+                        "Achievements Only.zip RETROACHIEVEMENTS FAILED Not enough space",
+                        "Gone.zip GAME STOPPED null",
+                        "Snakes (World) (Aftermarket).zip GAME QUEUED null",
+                    ),
+                    db.libraryDao().allQueue().map { "${it.fileName} ${it.source} ${it.state} ${it.message}" },
+                )
+                // The twin from the other source is an entry of its own now.
+                db.libraryDao().putQueue(QueueEntity(CONSOLE, "Twin.zip", 5, "QUEUED", null, source = "RETROACHIEVEMENTS"))
+                assertEquals(listOf("GAME", "RETROACHIEVEMENTS"), db.libraryDao().allQueue().filter { it.fileName == "Twin.zip" }.map { it.source })
+            }
+        } finally {
+            db.close()
+        }
+    }
+
     /** Reads every fixture row back through the DAOs of the database the app builds. */
     private fun assertRowsKept() {
         val db = DatabaseModule.provideDatabase(context)
@@ -106,6 +147,7 @@ class MigrationHarnessTest {
                 assertEquals(listOf(PATH), db.libraryDao().entriesFor(CONSOLE, NAME_KEY).map { it.path })
                 assertEquals(PATH, db.libraryDao().install(CONSOLE, FILE)?.paths)
                 assertEquals(listOf(FILE), db.libraryDao().pendingQueue().map { it.fileName })
+                assertEquals("v5: the queued file's source", listOf("GAME"), db.libraryDao().pendingQueue().map { it.source })
             }
             db.openHelper.readableDatabase
                 .query("SELECT rowid FROM downloadable_files_fts WHERE downloadable_files_fts MATCH 'snakes'")

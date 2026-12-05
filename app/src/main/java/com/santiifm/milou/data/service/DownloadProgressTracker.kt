@@ -16,23 +16,27 @@ class DownloadProgressTracker @Inject constructor() {
     private val _downloads = MutableStateFlow<List<DownloadItemModel>>(emptyList())
     val downloads: StateFlow<List<DownloadItemModel>> = _downloads
 
-    fun updateDownloadStatus(fileName: String, status: DownloadStatus) {
+    // Milou r: entries are told apart by DownloadKey (console, file name, source), not by file name.
+    fun updateDownloadStatus(key: DownloadKey, status: DownloadStatus) {
         _downloads.update { list ->
-            list.map { if (it.fileName == fileName) it.copy(status = status) else it }
+            list.map {
+                if (it.key == key) it.copy(status = status, queuePosition = if (status == DownloadStatus.QUEUED) it.queuePosition else 0)
+                else it
+            }
         }
     }
 
-    private val lastUpdateTimes = ConcurrentHashMap<String, Long>()
+    private val lastUpdateTimes = ConcurrentHashMap<DownloadKey, Long>()
 
-    fun updateDownloadProgress(fileName: String, progress: Float, speed: Float, downloadedBytes: Long) {
+    fun updateDownloadProgress(key: DownloadKey, progress: Float, speed: Float, downloadedBytes: Long) {
         val now = System.currentTimeMillis()
-        val lastUpdate = lastUpdateTimes[fileName] ?: 0L
+        val lastUpdate = lastUpdateTimes[key] ?: 0L
 
         if (shouldUpdateProgress(progress, lastUpdate, now)) {
-            lastUpdateTimes[fileName] = now
+            lastUpdateTimes[key] = now
             _downloads.update { list ->
                 list.map { item ->
-                    if (item.fileName == fileName) {
+                    if (item.key == key) {
                         item.copy(
                             progress = progress,
                             downloadSpeed = speed,
@@ -47,38 +51,61 @@ class DownloadProgressTracker @Inject constructor() {
     }
 
     /** Milou r: a line under the item (install location, failure reason). */
-    fun setMessage(fileName: String, message: String?) {
-        _downloads.update { list -> list.map { if (it.fileName == fileName) it.copy(message = message) else it } }
+    fun setMessage(key: DownloadKey, message: String?) {
+        _downloads.update { list -> list.map { if (it.key == key) it.copy(message = message) else it } }
     }
 
     /** Milou r: progress of an install step (extracting, copying), without touching the download speed. */
-    fun setStepProgress(fileName: String, progress: Float) {
+    fun setStepProgress(key: DownloadKey, progress: Float) {
         val now = System.currentTimeMillis()
-        val last = lastUpdateTimes[fileName] ?: 0L
+        val last = lastUpdateTimes[key] ?: 0L
         if (progress < 1f && now - last < Constants.PROGRESS_UPDATE_INTERVAL_MS) return
-        lastUpdateTimes[fileName] = now
-        _downloads.update { list -> list.map { if (it.fileName == fileName) it.copy(progress = progress.coerceIn(0f, 1f)) else it } }
+        lastUpdateTimes[key] = now
+        _downloads.update { list -> list.map { if (it.key == key) it.copy(progress = progress.coerceIn(0f, 1f)) else it } }
+    }
+
+    /** Milou r: the places in line of the QUEUED entries (1 starts next). Entries no longer QUEUED are left alone. */
+    fun setQueuePositions(positions: Map<DownloadKey, Int>) {
+        _downloads.update { list ->
+            list.map { item ->
+                val position = positions[item.key]
+                if (item.status == DownloadStatus.QUEUED && position != null && position != item.queuePosition)
+                    item.copy(queuePosition = position)
+                else item
+            }
+        }
+    }
+
+    /** Milou r: a QUEUED entry's turn came. */
+    fun startQueued(key: DownloadKey) {
+        _downloads.update { list ->
+            list.map {
+                if (it.key == key && it.status == DownloadStatus.QUEUED) it.copy(status = DownloadStatus.DOWNLOADING, queuePosition = 0)
+                else it
+            }
+        }
     }
 
     fun addDownload(downloadItem: DownloadItemModel) {
         _downloads.update { it + downloadItem }
     }
 
-    fun removeDownload(fileName: String) {
-        _downloads.update { list -> list.filter { it.fileName != fileName } }
-        lastUpdateTimes.remove(fileName)
+    fun removeDownload(key: DownloadKey) {
+        _downloads.update { list -> list.filter { it.key != key } }
+        lastUpdateTimes.remove(key)
     }
 
     fun getDownloads(): List<DownloadItemModel> {
         return _downloads.value
     }
 
-    fun resetDownloadForRetry(fileName: String) {
+    fun resetDownloadForRetry(key: DownloadKey) {
         _downloads.update { list ->
             list.map { item ->
-                if (item.fileName == fileName) {
+                if (item.key == key) {
                     item.copy(
-                        status = DownloadStatus.DOWNLOADING,
+                        // Milou r: back in line; DownloadQueue starts it when its turn comes.
+                        status = DownloadStatus.QUEUED,
                         progress = 0f,
                         downloadSpeed = 0f,
                         downloadedBytes = 0L
@@ -90,15 +117,17 @@ class DownloadProgressTracker @Inject constructor() {
         }
     }
 
-    fun canRetryDownload(fileName: String): Boolean {
+    fun canRetryDownload(key: DownloadKey): Boolean {
         return _downloads.value.any {
-            it.fileName == fileName &&
+            it.key == key &&
             (it.status == DownloadStatus.FAILED || it.status == DownloadStatus.STOPPED)
         }
     }
 
+    /** Milou r: and queued ones, which still have work to do (the foreground service stays for them). */
     fun hasActiveDownloads(): Boolean {
         return _downloads.value.any {
+            it.status == DownloadStatus.QUEUED ||
             it.status == DownloadStatus.DOWNLOADING ||
             it.status == DownloadStatus.COPYING ||
             it.status == DownloadStatus.UNZIPPING
