@@ -6,8 +6,7 @@ import com.santiifm.milou.store.stage3d.KitFormat
 import com.santiifm.milou.store.stage3d.KitObject3d
 import com.santiifm.milou.store.stage3d.Mat4
 import com.santiifm.milou.store.stage3d.MeshData
-import com.santiifm.milou.store.stage3d.ObjLook
-import com.santiifm.milou.store.stage3d.ObjState
+import com.santiifm.milou.store.stage3d.ObjAppearance
 import com.santiifm.milou.store.stage3d.PrintKey
 import com.santiifm.milou.store.stage3d.PrintKind
 import com.santiifm.milou.store.stage3d.RigPose
@@ -50,7 +49,8 @@ class CartridgeObject3d(
     private val wallMi = mi(core.material(Store3dCore.Finish.PLASTIC, null)) // vertex-coloured
     private val spineMi = mi(core.material(Store3dCore.Finish.MATTE_PRINT, core.white, linearRgba(tones.spine)))
     private val stickerMi = mi(core.material(Store3dCore.Finish.MATTE_PRINT, core.white, linearRgba(CartridgePrints.STICKER)))
-    private val labelMi = mi(core.material(Store3dCore.Finish.MATTE_PRINT, core.white, linearRgba(tones.ph)))
+    private val plainLabel = linearRgba(tones.ph)
+    private val labelMi = mi(core.material(Store3dCore.Finish.MATTE_PRINT, core.white, plainLabel))
     private val greyMi = mi(core.material(Store3dCore.Finish.MATTE_PRINT, core.white, linearRgba(0xFF2A2A2E.toInt())))
     private val edgeMi = mi(core.material(Store3dCore.Finish.UNLIT_FADE, null))
     private val veilMi = mi(core.material(Store3dCore.Finish.UNLIT_FADE, null, VEIL))
@@ -67,10 +67,7 @@ class CartridgeObject3d(
     private val ringS = if (geo.spineIndex >= 0) node(pose, Mat4().translate(-w / 2 - 1f, geo.spineRingY(), 0f).rotateY(-90f)) else 0
     private val veil = node(pose)
 
-    private var labelTexture: Texture? = null
     private val frame = RigPose()
-    private var look = ObjLook()
-    private var fill: Float? = null
 
     init {
         show(body, upload(geo.body()), mapOf(
@@ -91,43 +88,35 @@ class CartridgeObject3d(
         rebuild(labelEdge, if (progress == null) MeshData() else geo.labelEdge(progress), mapOf(0 to edgeMi), blended = true)
     }
 
-    /** d-kit.js tier 2 for a cartridge (`buildCartFull`): only its back's prints are missing. Once. */
-    override fun ensureFull() {
-        if (full || destroyed) return
-        full = true
-        onNeedFull?.invoke()
+    /** d-kit.js tier 2 for a cartridge (`buildCartFull`): nothing to build, only its back's prints are missing. */
+    override fun buildFull() = Unit
+
+    /** The label's colour: plain until its print is on, then the look's tint (muted while queued). */
+    private fun tintLabel() {
+        val t = appearance.tint(plainLabel)
+        labelMi.setParameter("baseColorFactor", t[0], t[1], t[2], t[3])
     }
 
-    override fun set(look: ObjLook, nowNanos: Long, instant: Boolean) {
-        this.look = look
-        if (look.state == ObjState.OPEN || look.turn % 360f != 0f) ensureFull()
-        rig.set(look, nowNanos, instant)
+    override fun restyle(refill: Boolean) {
         // The label fills as a cover does (d-kit.js printHTML); queued: muted, no fill yet.
-        val f = if (look.progress != null && !look.queued) look.progress.coerceIn(0f, 1f) else null
-        if (f != fill) { fill = f; buildLabel(f) }
-        val muted = look.queued && look.state != ObjState.FOCUS && look.state != ObjState.OPEN
-        val k = if (labelTexture == null) 1f else if (muted) 0.8f else 1f
-        val base = if (labelTexture == null) linearRgba(tones.ph) else Store3dCore.WHITE
-        labelMi.setParameter("baseColorFactor", base[0] * k, base[1] * k, base[2] * k, 1f)
+        if (refill) buildLabel(appearance.fill)
+        tintLabel()
         // The end label's veil: the part still to download, from the top (queued: all of it, lighter).
         val span = geo.veilSpan()
-        val dl = look.progress != null || look.queued
-        val p = if (look.queued) 0f else (look.progress ?: 1f).coerceIn(0f, 1f)
-        val vh = (span?.get(1) ?: 0f) * (1f - p)
-        if (span != null && dl && vh > 0.01f) {
+        val v = span?.let { appearance.veil(it[1]) }
+        if (span != null && v != null) {
             tm.setTransform(tm.getInstance(veil),
-                Mat4().translate(-w / 2 - CartridgeGeometry.LIFT - EDGE_LIFT, span[0], 0f).scale(1f, vh, 1f).m)
-            veilMi.setParameter("baseColorFactor", VEIL[0], VEIL[1], VEIL[2], if (look.queued) VEIL_QUEUED else VEIL[3])
+                Mat4().translate(-w / 2 - CartridgeGeometry.LIFT - EDGE_LIFT, span[0], 0f).scale(1f, v.height, 1f).m)
+            veilMi.setParameter("baseColorFactor", VEIL[0], VEIL[1], VEIL[2], v.alpha)
             setVisible(veil, true)
         } else setVisible(veil, false)
-        screen.invalidate()
-        screen.requestFrame()
     }
 
     override fun map(key: PrintKey, tex: Texture) {
         fun map(mi: MaterialInstance) = printOn(mi, tex)
         when (key.kind) {
-            PrintKind.LABEL -> { labelTexture = tex; map(labelMi) }
+            // Tinted for the look it has now (a queued cartridge's label stays muted), not plain white.
+            PrintKind.LABEL -> { appearance.printed = true; printOn(labelMi, tex, appearance.tint(plainLabel)) }
             PrintKind.LABEL_GREY -> map(greyMi)
             PrintKind.SPINE -> map(spineMi)
             PrintKind.BACK -> map(stickerMi)
@@ -151,9 +140,8 @@ class CartridgeObject3d(
     }
 
     private companion object {
-        /** d-kit.css `.d3-veil`: rgba(6, 6, 8, .7); queued .32. */
-        val VEIL = linearRgba(0xFF060608.toInt(), 0.7f)
-        const val VEIL_QUEUED = 0.32f
+        /** d-kit.css `.d3-veil`: rgba(6, 6, 8, .7) (queued lighter: [ObjAppearance.veil]). */
+        val VEIL = linearRgba(0xFF060608.toInt(), ObjAppearance.VEIL_ALPHA)
 
         /** How far in front of the label its fill edge sits, and the veil in front of the end label. */
         const val EDGE_LIFT = 0.06f

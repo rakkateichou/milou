@@ -40,6 +40,9 @@ abstract class KitObject3d(
     val h = rig.h
     val d = rig.d
 
+    /** What it shows for its look, apart from the motion: tier 2, the fill, the tint, the veil, the rings. */
+    protected val appearance = ObjAppearance()
+
     /**
      * Called once, when the object first needs more than its front (it opens, or turns round): the caller loads the
      * full set of prints ([ObjectPrints.keys] with full = true).
@@ -47,8 +50,7 @@ abstract class KitObject3d(
     var onNeedFull: (() -> Unit)? = null
 
     /** Whether what only an open or turned object shows is built (d-kit.js tier 2). */
-    var full = false
-        protected set
+    val full: Boolean get() = appearance.full
 
     /** Set by [destroy]: prints that arrive later are not shown (and not held). */
     var destroyed = false
@@ -143,11 +145,37 @@ abstract class KitObject3d(
         shadowMi.setParameter("baseColorFactor", 0f, 0f, 0f, p.shadowOpacity)
     }
 
-    /** d-kit.js `set()`: the object takes [look] now ([instant]: no motion). */
-    abstract fun set(look: ObjLook, nowNanos: Long = System.nanoTime(), instant: Boolean = false)
+    /**
+     * d-kit.js `set()`: the object takes [look] now ([instant]: no motion). An open or turned look builds tier 2 the
+     * first time ([ensureFull]); [ObjAppearance] has the rules, [restyle] puts them on the object.
+     */
+    fun set(look: ObjLook, nowNanos: Long = System.nanoTime(), instant: Boolean = false) {
+        if (destroyed) return
+        val change = appearance.set(look)
+        if (change.full) goFull()
+        rig.set(look, nowNanos, instant)
+        restyle(change.refill)
+        screen.invalidate()
+        screen.requestFrame()
+    }
+
+    /** Puts [appearance]'s current look on the object; [refill]: the fill line moved (rebuild what it splits). */
+    protected abstract fun restyle(refill: Boolean)
 
     /** Builds what only an open or turned object shows, once, and asks for the full prints ([onNeedFull]). */
-    abstract fun ensureFull()
+    fun ensureFull() {
+        if (destroyed || !appearance.takeFull()) return
+        goFull()
+    }
+
+    private fun goFull() {
+        if (destroyed) return
+        buildFull()
+        onNeedFull?.invoke()
+    }
+
+    /** Builds what only an open or turned object shows (d-kit.js tier 2); called once. */
+    protected abstract fun buildFull()
 
     /**
      * Shows a print that is in [Store3dCore.prints] under [key] (one more reference to it, released by [destroy]).
@@ -165,10 +193,10 @@ abstract class KitObject3d(
     /** Puts [tex], the print [key], on its material. */
     protected abstract fun map(key: PrintKey, tex: Texture)
 
-    /** [mi] shows [tex] as it is (its colour no longer tinted). */
-    protected fun printOn(mi: MaterialInstance, tex: Texture) {
+    /** [mi] shows [tex] times [factor] (linear RGBA; white: as it is, its plain colour no longer tinting it). */
+    protected fun printOn(mi: MaterialInstance, tex: Texture, factor: FloatArray = Store3dCore.WHITE) {
         mi.setParameter("baseColorMap", tex, core.printSampler)
-        mi.setParameter("baseColorFactor", 1f, 1f, 1f, 1f)
+        mi.setParameter("baseColorFactor", factor[0], factor[1], factor[2], factor[3])
     }
 
     fun destroy() {

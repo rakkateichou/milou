@@ -53,7 +53,8 @@ class GameObject3d(
     private val spineMi = mi(core.material(Store3dCore.Finish.GLOSSY_SLEEVE, core.white, linearRgba(tones.spine)))
     private val plateMi = mi(core.material(if (jewel) Store3dCore.Finish.GLOSSY_SLEEVE else Store3dCore.Finish.PLASTIC, null))
     private val hingeMi = mi(core.material(Store3dCore.Finish.GLOSSY_SLEEVE, core.white, linearRgba(0xFF2C2D34.toInt())))
-    private val coverMi = mi(core.material(Store3dCore.Finish.GLOSSY_SLEEVE, core.white, linearRgba(format.shell)))
+    private val plainCover = linearRgba(format.shell)
+    private val coverMi = mi(core.material(Store3dCore.Finish.GLOSSY_SLEEVE, core.white, plainCover))
     private val greyMi = mi(core.material(Store3dCore.Finish.GLOSSY_SLEEVE, core.white, linearRgba(0xFF2A2A2E.toInt())))
     private val edgeMi = mi(core.material(Store3dCore.Finish.UNLIT_FADE, null))
     private val veilMi = mi(core.material(Store3dCore.Finish.UNLIT_FADE, null, VEIL))
@@ -94,7 +95,7 @@ class GameObject3d(
     private val ringS = node(pose, Mat4().translate(-w / 2 - 1f, 0f, 0f).rotateY(-90f))
     private val veil = node(pose)
 
-    // Built by ensureFull().
+    // Built by buildFull() (tier 2).
     private var interior = 0
     private var lidIn = 0
     private var msh = 0
@@ -106,12 +107,9 @@ class GameObject3d(
     private val mediumParts = ArrayList<Int>()
     private val rings = ArrayList<Ring>()
 
-    private var coverTexture: Texture? = null
     private var mshTexture = false
 
     private val frame = RigPose()
-    private var look = ObjLook()
-    private var fill: Float? = null
 
     private var interiorOn = false
     private var mediumOn = false
@@ -154,11 +152,9 @@ class GameObject3d(
 
     /**
      * Builds what only an open or turned object shows (d-kit.js `buildCaseFull`): the inside of the tray and of the
-     * lid, the medium's shadow on the floor, and the medium with its progress rings. Once; asks for the full prints.
+     * lid, the medium's shadow on the floor, and the medium with its progress rings. Once ([ensureFull]).
      */
-    override fun ensureFull() {
-        if (full || destroyed) return
-        full = true
+    override fun buildFull() {
         if (format.kind != ObjectKind.CART) {
             interior = node(pose)
             show(interior, upload(geo.interior()), mapOf(CaseGeometry.G_WALL to wallMi, CaseGeometry.G_FLOOR to floorMi))
@@ -179,7 +175,6 @@ class GameObject3d(
         applyRings()
         screen.invalidate()
         screen.requestFrame()
-        onNeedFull?.invoke()
     }
 
     private fun buildMedium() {
@@ -212,7 +207,7 @@ class GameObject3d(
                 cardFace = node(medium)
                 cardEdge = node(medium, Mat4().translate(0f, 0f, geo.cardThickness() / 2 + EDGE_LIFT))
                 mediumParts += body
-                buildCardFace(fill)
+                buildCardFace(appearance.fill)
             }
             MediumKind.NONE -> Unit
         }
@@ -250,44 +245,39 @@ class GameObject3d(
         }
     }
 
-    /** The rings' split and whether they show: downloading or queued (queued: an empty ring), with the medium drawn. */
+    /** The rings' split and whether they show ([ObjAppearance.ringsOn]: downloading or queued, the medium drawn). */
     private fun applyRings() {
-        val dl = look.progress != null || look.queued
-        val p = if (look.queued) 0f else (look.progress ?: 0f)
-        rings.forEach { it.update(p, dl && mediumOn) }
+        val on = appearance.ringsOn(mediumOn)
+        val p = appearance.ringPart
+        rings.forEach { it.update(p, on) }
     }
 
-    override fun set(look: ObjLook, nowNanos: Long, instant: Boolean) {
-        this.look = look
-        // d-kit.js tierNow(): open or turned objects need everything.
-        if (look.state == ObjState.OPEN || look.turn % 360f != 0f) ensureFull()
-        rig.set(look, nowNanos, instant)
+    /** The cover's colour: plain until its print is on, then the look's tint (muted while queued). */
+    private fun tintCover() {
+        val t = appearance.tint(plainCover)
+        coverMi.setParameter("baseColorFactor", t[0], t[1], t[2], t[3])
+    }
+
+    override fun restyle(refill: Boolean) {
         // The fill steps with the progress (d-kit.css: no glide inside a 3D object). Queued: muted, no fill yet.
-        val f = if (look.progress != null && !look.queued) look.progress.coerceIn(0f, 1f) else null
-        if (f != fill) { fill = f; buildCover(f); buildCardFace(f) }
-        val muted = look.queued && look.state != ObjState.FOCUS && look.state != ObjState.OPEN
-        val k = if (coverTexture == null) 1f else if (muted) 0.8f else 1f
-        val base = if (coverTexture == null) linearRgba(format.shell) else Store3dCore.WHITE
-        coverMi.setParameter("baseColorFactor", base[0] * k, base[1] * k, base[2] * k, 1f)
+        if (refill) { buildCover(appearance.fill); buildCardFace(appearance.fill) }
+        tintCover()
         // The spine's veil: the part still to download, from the top (queued: the whole spine, lighter).
-        val dl = look.progress != null || look.queued
-        val p = if (look.queued) 0f else (look.progress ?: 1f).coerceIn(0f, 1f)
         val span = geo.veilSpan()
-        val vh = span[1] * (1f - p)
-        if (dl && vh > 0.01f) {
-            tm.setTransform(tm.getInstance(veil), Mat4().translate(-w / 2 - VEIL_LIFT, span[0], 0f).scale(1f, vh, 1f).m)
-            veilMi.setParameter("baseColorFactor", VEIL[0], VEIL[1], VEIL[2], if (look.queued) VEIL_QUEUED else VEIL[3])
+        val v = appearance.veil(span[1])
+        if (v != null) {
+            tm.setTransform(tm.getInstance(veil), Mat4().translate(-w / 2 - VEIL_LIFT, span[0], 0f).scale(1f, v.height, 1f).m)
+            veilMi.setParameter("baseColorFactor", VEIL[0], VEIL[1], VEIL[2], v.alpha)
             setVisible(veil, true)
         } else setVisible(veil, false)
         applyRings()
-        screen.invalidate()
-        screen.requestFrame()
     }
 
     override fun map(key: PrintKey, tex: Texture) {
         fun map(mi: com.google.android.filament.MaterialInstance) = printOn(mi, tex)
         when (key.kind) {
-            PrintKind.COVER -> { coverTexture = tex; map(coverMi) }
+            // Tinted for the look it has now (a queued case's cover stays muted), not plain white.
+            PrintKind.COVER -> { appearance.printed = true; printOn(coverMi, tex, appearance.tint(plainCover)) }
             PrintKind.COVER_GREY -> map(greyMi)
             PrintKind.SPINE -> map(spineMi)
             PrintKind.BACK -> map(backMi)
@@ -333,7 +323,7 @@ class GameObject3d(
                 // The lifted medium's shadow on the floor: away from the light, softer and fainter the higher it is.
                 tm.setTransform(tm.getInstance(msh), m.identity().translate(p.mshX, -p.mshY, 0f).scale(p.mshScale, p.mshScale, 1f).m)
                 mshMi.setParameter("baseColorFactor", 0f, 0f, 0f, p.mshOpacity)
-                val on = mshTexture && p.interior && p.mshOpacity > 0.001f
+                val on = ObjAppearance.mediumShadowOn(mshTexture, p.interior, p.mshOpacity)
                 if (on != mshOn) { mshOn = on; setVisible(msh, on) }
             }
         }
@@ -346,9 +336,8 @@ class GameObject3d(
     }
 
     companion object {
-        /** d-kit.css `.d3-veil`: rgba(6, 6, 8, .7); queued .32. */
-        private val VEIL = linearRgba(0xFF060608.toInt(), 0.7f)
-        private const val VEIL_QUEUED = 0.32f
+        /** d-kit.css `.d3-veil`: rgba(6, 6, 8, .7) (queued lighter: [ObjAppearance.veil]). */
+        private val VEIL = linearRgba(0xFF060608.toInt(), ObjAppearance.VEIL_ALPHA)
 
         /** How far in front of their face the fill edge and the veil sit (no depth fighting with the print). */
         private const val EDGE_LIFT = 0.06f
