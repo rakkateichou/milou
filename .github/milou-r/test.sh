@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for pr-apk.sh, each case in a scratch repository: bash .github/milou-r/test.sh
+# Tests for pr-apk.sh and check-schemas.sh, each case in a scratch repository: bash .github/milou-r/test.sh
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 scratch=$(mktemp -d)
@@ -33,6 +33,14 @@ pr_apk() {
   outputs=$(cat "$scratch/outputs")
 }
 expect_outputs() { [ "$outputs" = "$(printf 'number=%s\nartifact=%s' "$1" "$2")" ] || fail "outputs: $outputs"; }
+# Runs check-schemas.sh with LAST=$1; expect_schemas pass|fail.
+expect_schemas() {
+  out=$(LAST=$1 bash "$here/check-schemas.sh" 2>&1); code=$?
+  case $2 in
+    pass) [ $code = 0 ] || fail "should pass: $out" ;;
+    fail) [ $code != 0 ] || fail "should fail: $out" ;;
+  esac
+}
 
 case="pr-apk: the database is the release's: the APK goes over it"
 before=$failures
@@ -65,6 +73,56 @@ repo none
 pr_apk ""; expect_outputs "" ""
 grep -q '::warning::No release' <<< "$out" || fail "no warning: $out"
 pr_apk v2; expect_outputs "" ""
+[ $failures = "$before" ] && pass
+
+case="schemas: committed and as released"
+before=$failures
+repo clean; release 1.0.5-r.15
+expect_schemas 1.0.5-r.15 pass
+expect_schemas "" pass
+[ $failures = "$before" ] && pass
+
+case="schemas: the latest release has none yet"
+before=$failures
+repo first; git rm -rq app/schemas; commit "no schemas"; release 1.0.5-r.14
+git checkout -q HEAD~1
+expect_schemas 1.0.5-r.14 pass
+[ $failures = "$before" ] && pass
+
+case="schemas: the build rewrote a committed schema (an entity changed without a new version)"
+before=$failures
+repo rewritten; release 1.0.5-r.15
+echo '{"version": 4, "identityHash": "79b3f4e7"}' > "$schema/4.json"
+expect_schemas 1.0.5-r.15 fail
+expect_schemas "" fail
+[ $failures = "$before" ] && pass
+
+case="schemas: a new version's schema isn't committed"
+before=$failures
+repo uncommitted; release 1.0.5-r.15; set_version 5; commit v5
+echo '{"version": 5}' > "$schema/5.json"
+expect_schemas 1.0.5-r.15 fail
+[ $failures = "$before" ] && pass
+
+case="schemas: a new version, committed"
+before=$failures
+repo new; release 1.0.5-r.15; set_version 5; echo '{"version": 5}' > "$schema/5.json"; commit v5
+expect_schemas 1.0.5-r.15 pass
+[ $failures = "$before" ] && pass
+
+case="schemas: a released schema edited in place and committed"
+before=$failures
+repo edited; set_version 5; echo '{"version": 5, "identityHash": "1aa206e7"}' > "$schema/5.json"; commit v5
+release 1.0.5-r.15
+echo '{"version": 5, "identityHash": "b864ebbc"}' > "$schema/5.json"; commit "v5 again"
+expect_schemas 1.0.5-r.15 fail
+expect_schemas "" pass
+[ $failures = "$before" ] && pass
+
+case="schemas: a released schema deleted"
+before=$failures
+repo deleted; release 1.0.5-r.15; git rm -q "$schema/4.json"; commit "no 4.json"
+expect_schemas 1.0.5-r.15 fail
 [ $failures = "$before" ] && pass
 
 echo

@@ -33,7 +33,9 @@ Obtainium on the device follows these releases.
     which has its own database.
   - Pull request runs aren't rebased onto upstream: once upstream has moved, a pull request's APK lacks the upstream
     changes the release has, until the next release.
-- The pull request checks are in `.github/milou-r/`, with their tests (`bash .github/milou-r/test.sh`).
+- Each run also checks the Room schemas: `app/schemas` must be what is committed after the build (an entity changed
+  without a new version, or a new version's schema wasn't committed, fails the run), and a schema the latest release
+  has must not have changed. The checks are in `.github/milou-r/`, with their tests (`bash .github/milou-r/test.sh`).
 
 Secrets: `KEYSTORE` (the keystore, base64), `KEYSTORE_KEY_ALIAS`, `KEYSTORE_KEY_PASSWORD`, `KEYSTORE_STORE_PASSWORD`.
 The keystore is also kept off GitHub; without it no update can be installed over the app.
@@ -96,4 +98,5 @@ Room exports each version's schema to `app/schemas/`. The migrations are listed 
 `MigrationHarnessTest` runs them on a database made from the exported v4 schema and on the schema of the Thor's real
 database (`milou_db-4-thor.sql` in the test resources, which went through 2→3→4), and checks that the rows survive. A
 new version bumps `MilouDatabase.version`, appends its migration to `ForkMigrations.ALL` and commits the new schema.
-Pull requests that add a version are tried on the device as the dev build, never over the release.
+A released schema never changes: a change to it is a new version with its own migration (CI fails the run
+otherwise). Pull requests that add a version are tried on the device as the dev build, never over the release.

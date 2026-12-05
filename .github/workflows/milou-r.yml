@@ -57,6 +57,7 @@ jobs:
           last=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --limit 1 --json tagName -q '.[0].tagName // ""')
           last_key=""
           [ -n "$last" ] && last_key=$(gh release view "$last" -R "$GITHUB_REPOSITORY" --json body -q .body | sed -n 's/^build-key: //p')
+          [ -z "$last" ] || git fetch --no-tags origin "+refs/tags/$last:refs/tags/$last"
           count=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --limit 1000 --json tagName -q length)
           echo "this build $key, last release $last ($last_key)"
           if [ "$key" = "$last_key" ] && [ "$FORCE" != true ]; then
@@ -65,7 +66,7 @@ jobs:
           else
             echo "release=true" >> "$GITHUB_OUTPUT"
           fi
-          { echo "key=$key"; echo "number=$((count + 1))"; } >> "$GITHUB_OUTPUT"
+          { echo "key=$key"; echo "number=$((count + 1))"; echo "last=$last"; } >> "$GITHUB_OUTPUT"
 
       # A pull request's APK carries the latest release's number, so it has the installed release's versionCode (and
       # versionName): `adb install -r -i dev.imranr.obtainium.fdroid` replaces the release without a downgrade and keeps
@@ -140,6 +141,13 @@ jobs:
           [ -n "${NUMBER:-}" ] && build=("-PrBuild=$NUMBER")
           ./gradlew "${build[@]}" :app:testDebugUnitTest :app:assembleRelease
           ./gradlew --stop
+
+      # Room rewrites app/schemas when it compiles: it must still be what is committed, and what the last release has.
+      - name: Check the Room schemas
+        if: github.event_name == 'pull_request' || steps.plan.outputs.release == 'true'
+        env:
+          LAST: ${{ steps.plan.outputs.last || steps.latest.outputs.last }}
+        run: bash .github/milou-r/check-schemas.sh
 
       - name: Check the version
         if: github.event_name == 'pull_request' || steps.plan.outputs.release == 'true'
