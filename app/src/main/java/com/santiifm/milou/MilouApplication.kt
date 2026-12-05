@@ -77,9 +77,8 @@ class MilouApplication : Application(), SingletonImageLoader.Factory {
      * Safe to run at startup because no downloads are active yet.
      */
     private suspend fun clearStaleCache() {
-        // Milou r: keep partial downloads while the queue still has unfinished ones, so they resume.
-        val pending = try { libraryDao.pendingQueue().isNotEmpty() } catch (e: Exception) { false }
-        val dirs = if (pending) listOf("extraction_temp") else listOf("extraction_temp", "torrent_data", "http_data")
+        // Milou r: keep partial downloads that can still resume (StaleCache).
+        val dirs = com.santiifm.milou.data.service.StaleCache.dirs(libraryDao)
         dirs.forEach { dir ->
             val cacheDir = File(cacheDir, dir)
             if (cacheDir.exists()) {
