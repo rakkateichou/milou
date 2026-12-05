@@ -2,6 +2,7 @@ package com.santiifm.milou.ui.screens.browse
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -42,6 +43,18 @@ class BrowseFocusTest {
         BrowseFocus.returnTo(42)
         BrowseFocus.focusTakenElsewhere()
         assertTrue(BrowseFocus.claim(42, isFirst = false))
+    }
+
+    @Test
+    fun `the search field or the panel opened by hand cancel any target, and say which game was waiting`() {
+        BrowseFocus.returnTo(42)
+        assertEquals(42L, BrowseFocus.cancel())
+        assertFalse(BrowseFocus.claim(42, isFirst = false))
+
+        BrowseFocus.focusFirst()
+        assertNull(BrowseFocus.cancel())
+        assertFalse(BrowseFocus.claim(5, isFirst = true))
+        assertNull(BrowseFocus.cancel())
     }
 
     @Test

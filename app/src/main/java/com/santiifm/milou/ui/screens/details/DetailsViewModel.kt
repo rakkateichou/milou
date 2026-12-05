@@ -3,10 +3,9 @@ package com.santiifm.milou.ui.screens.details
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.santiifm.milou.core.install.InstallPlanner
 import com.santiifm.milou.core.naming.RomName
-import com.santiifm.milou.core.platform.ArchivePolicy
 import com.santiifm.milou.core.platform.Platform
+import com.santiifm.milou.data.library.InstallTargetHint
 import com.santiifm.milou.data.library.LibraryInstaller
 import com.santiifm.milou.data.library.LibraryLocator
 import com.santiifm.milou.data.library.LibraryScanner
@@ -28,7 +27,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.io.File
 import javax.inject.Inject
 
 data class DetailsUiState(
@@ -55,6 +53,7 @@ class DetailsViewModel @Inject constructor(
     private val locator: LibraryLocator,
     private val scanner: LibraryScanner,
     private val settings: SettingsRepository,
+    private val installHint: InstallTargetHint,
 ) : ViewModel() {
     private val id: Long = savedStateHandle.get<Long>("id") ?: -1L
 
@@ -87,27 +86,9 @@ class DetailsViewModel @Inject constructor(
             install = repository.install(file),
             versions = versions.filter { it.id != file.id },
             discs = discs,
-            targetHint = targetHint(file, platform, root),
+            targetHint = installHint.of(file, platform, root),
             libraryRoot = root,
         )
-    }
-
-    private suspend fun targetHint(file: DownloadableFileEntity, platform: Platform?, root: String): String {
-        if (!locator.libraryModeActive()) return "Library install is off or lacks storage access: goes to the download folder"
-        val folder = File(root).name
-        if (platform == null) return "No library folder for this console: goes to Download/Milou"
-        val leaf = file.leafName
-        if (InstallPlanner.isBios(leaf)) return "$folder/${InstallPlanner.BIOS_FOLDER}/"
-        val archive = InstallPlanner.isArchive(leaf)
-        val keepZip = settings.keepZip.first() && platform.archivePolicy == ArchivePolicy.KEEP_ZIP &&
-            leaf.endsWith(".zip", ignoreCase = true) && !platform.discBased
-        val how = when {
-            leaf.endsWith(".m3u", ignoreCase = true) -> "downloads every disc of the playlist"
-            !archive -> "copied as is"
-            keepZip -> "zip kept as is (emulators read it)"
-            else -> "extracted"
-        }
-        return "$folder/${platform.id}/ — $how"
     }
 
     fun download() {

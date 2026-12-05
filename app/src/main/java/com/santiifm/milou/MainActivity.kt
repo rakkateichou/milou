@@ -5,6 +5,7 @@ import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -46,6 +47,10 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.santiifm.milou.ui.companion.CompanionHost
+import com.santiifm.milou.ui.companion.CompanionNavBridge
+import com.santiifm.milou.ui.companion.CompanionViewModel
+import com.santiifm.milou.ui.companion.LocalCompanion
 import com.santiifm.milou.ui.components.MilouTopBar
 import com.santiifm.milou.ui.input.GamepadShortcuts
 import com.santiifm.milou.ui.input.LocalGamepadShortcuts
@@ -77,6 +82,7 @@ private val DESTINATIONS = listOf(
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     private val shortcuts = GamepadShortcuts()
+    private val companion: CompanionViewModel by viewModels() // Milou r: second-screen companion
 
     /** Gamepad shortcut buttons go to the screen on show before focus handling sees them. */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean =
@@ -87,8 +93,9 @@ class MainActivity : ComponentActivity() {
         // theme (as MilouTheme). Before, Android 13 drew the status bar in the XML theme's light-theme grey.
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        CompanionHost.attach(this, companion) // Milou r
         setContent {
-            CompositionLocalProvider(LocalGamepadShortcuts provides shortcuts) {
+            CompositionLocalProvider(LocalGamepadShortcuts provides shortcuts, LocalCompanion provides companion) {
             MilouTheme {
                 val context = LocalContext.current
                 val sourcesViewModel: SourcesViewModel = hiltViewModel()
@@ -118,6 +125,7 @@ class MainActivity : ComponentActivity() {
 
                 val navController = rememberNavController()
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
+                CompanionNavBridge(navController, companion) // Milou r
                 val currentRoute = navBackStackEntry?.destination?.route ?: NavRoutes.Home.route
 
                 BoxWithConstraints(Modifier.fillMaxSize()) {

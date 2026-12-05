@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Milou r: the companion's ComposeView. Its own id keeps its saved state apart from the activity's. -->
+    <item name="milou_companion_root" type="id" />
+</resources>

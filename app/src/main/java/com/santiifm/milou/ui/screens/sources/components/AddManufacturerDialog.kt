@@ -5,6 +5,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.santiifm.milou.ui.input.gamepadTextField
 
 @Composable
 fun AddManufacturerDialog(
@@ -26,7 +27,7 @@ fun AddManufacturerDialog(
                     onValueChange = { name = it },
                     label = { Text("Name") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().gamepadTextField()
                 )
             }
         },

@@ -73,6 +73,12 @@ android {
     buildFeatures {
         compose = true
     }
+    // Milou r: Compose UI tests under Robolectric need the merged manifest (ui-test-manifest's ComponentActivity).
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
 
     lint {
         abortOnError = false
@@ -126,6 +132,8 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.navigation.testing)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))

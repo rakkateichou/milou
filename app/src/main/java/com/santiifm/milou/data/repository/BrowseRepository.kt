@@ -53,6 +53,16 @@ class BrowseRepository @Inject constructor(
         dao.versions(file.consoleId, file.title)
     }
 
+    /** Every version of the game, with whether the library has it (up to 200). */
+    suspend fun versionRows(file: DownloadableFileEntity): List<BrowseRow> = withContext(Dispatchers.IO) {
+        dao.versionRows(file.consoleId, file.title)
+    }
+
+    /** How many versions the game has, itself included. */
+    suspend fun versionCount(file: DownloadableFileEntity): Int = withContext(Dispatchers.IO) {
+        dao.versionCount(file.consoleId, file.title)
+    }
+
     suspend fun libraryEntries(file: DownloadableFileEntity): List<LibraryEntryEntity> = withContext(Dispatchers.IO) {
         libraryDao.entriesFor(file.consoleId, file.nameKey)
     }
