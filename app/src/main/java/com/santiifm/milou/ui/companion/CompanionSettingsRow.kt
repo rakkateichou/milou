@@ -45,7 +45,7 @@ fun CompanionSettingsRow() {
             Text(
                 "Shows the game under the D-pad, downloads and touch buttons on the bottom screen while Milou r is " +
                     "open. Cocoon's bottom screen comes back when you leave. Hide on the bottom screen turns it off " +
-                    "until you next open Milou r.",
+                    "until you next open Milou r, or until you turn this switch off and on again.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

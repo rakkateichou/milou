@@ -1,8 +1,12 @@
 package com.santiifm.milou.ui.companion
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 
 /** A companion window on screen. */
 interface CompanionWindow {
@@ -78,7 +82,8 @@ class CompanionSwitch(
 
 /**
  * The companion's Hide button: it stays hidden until Milou r next comes to the front, but not across a recreation
- * (rotation), which stops and starts the activity without the user leaving.
+ * (rotation), which stops and starts the activity without the user leaving. Turning the Settings switch on shows it
+ * again at once ([followSwitch]).
  */
 class CompanionHide {
     private val _hidden = MutableStateFlow(false)
@@ -88,6 +93,10 @@ class CompanionHide {
     fun hide() {
         _hidden.value = true
     }
+
+    /** Ends Hide whenever [enabled] (the Settings switch) turns on, for as long as [scope] lives. */
+    fun followSwitch(enabled: StateFlow<Boolean>, scope: CoroutineScope): Job =
+        scope.launch { enabled.drop(1).collect { on -> if (on) _hidden.value = false } }
 
     fun onForeground() {
         if (!recreating) _hidden.value = false

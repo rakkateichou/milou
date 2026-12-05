@@ -230,6 +230,10 @@ class CompanionViewModel @Inject constructor(
     override val enabled: StateFlow<Boolean> = prefs.enabled
     override val hidden: StateFlow<Boolean> = hiding.hidden
 
+    init {
+        hiding.followSwitch(prefs.enabled, viewModelScope) // the switch turned on undoes Hide
+    }
+
     private val _navRequests = MutableSharedFlow<CompanionRequest>(
         extraBufferCapacity = 1,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,

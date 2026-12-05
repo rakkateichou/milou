@@ -5,8 +5,11 @@ import android.hardware.display.DisplayManager
 import android.os.Looper
 import android.view.Display
 import androidx.activity.ComponentActivity
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -25,12 +28,18 @@ import org.robolectric.Shadows.shadowOf
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class CompanionHostTest {
+    /** As CompanionViewModel puts it together. */
     private class FakeSource : CompanionSource {
+        val scope = MainScope()
         val hide = CompanionHide()
         override val enabled = MutableStateFlow(true)
         override val hidden: StateFlow<Boolean> get() = hide.hidden
         override fun onForeground() = hide.onForeground()
         override fun onBackground(recreating: Boolean) = hide.onBackground(recreating)
+
+        init {
+            hide.followSwitch(enabled, scope)
+        }
     }
 
     private class FakeWindow(override val displayId: Int, private val onSelf: (CompanionWindow) -> Unit) : CompanionWindow {
@@ -87,6 +96,11 @@ class CompanionHostTest {
     fun setUp() {
         bottom = addBottomScreen()
         controller = Robolectric.buildActivity(ComponentActivity::class.java)
+    }
+
+    @After
+    fun tearDown() {
+        source.scope.cancel()
     }
 
     @Test
@@ -162,6 +176,23 @@ class CompanionHostTest {
         assertEquals("still there while the tap is being handled", 1, live().size)
         idle()
         assertTrue(live().isEmpty())
+    }
+
+    @Test
+    fun `after Hide, turning the Settings switch off and on shows it again at once`() {
+        begin()
+        controller.resume()
+        source.hide.hide()
+        idle()
+        assertTrue(live().isEmpty())
+
+        source.enabled.value = false
+        idle()
+        assertTrue(live().isEmpty())
+        source.enabled.value = true
+        idle()
+        assertFalse(source.hidden.value)
+        assertEquals(1, live().size)
     }
 
     @Test
