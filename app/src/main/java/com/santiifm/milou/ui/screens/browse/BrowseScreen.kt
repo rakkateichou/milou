@@ -38,6 +38,7 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -65,7 +66,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -508,25 +511,46 @@ private fun GameRow(
     }
 }
 
+/** The badge on a game's cover, here and on the second screen's companion. */
 @Composable
-private fun StatusBadge(inLibrary: Boolean, download: DownloadItemModel?, modifier: Modifier) {
-    val status = download?.status
-    val progress = download?.progress ?: 0f
-    val (text, color) = when {
-        status == DownloadStatus.FAILED -> "Failed" to MaterialTheme.colorScheme.error
-        status == DownloadStatus.DOWNLOADING -> "${(progress * 100).toInt()}%" to MaterialTheme.colorScheme.secondary
-        status == DownloadStatus.UNZIPPING || status == DownloadStatus.COPYING -> "Installing" to MaterialTheme.colorScheme.secondary
-        inLibrary || status == DownloadStatus.COMPLETED -> "✓ In library" to MaterialTheme.colorScheme.primary
-        else -> return
-    }
-    Surface(color = color, shape = RoundedCornerShape(6.dp), modifier = modifier) {
+internal fun StatusBadge(inLibrary: Boolean, download: DownloadItemModel?, modifier: Modifier) {
+    val badge = coverBadge(inLibrary, download, MaterialTheme.colorScheme) ?: return
+    Surface(color = badge.container, shape = RoundedCornerShape(6.dp), modifier = modifier) {
         Text(
-            text,
+            badge.text,
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.surface,
+            color = badge.content,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
         )
     }
+}
+
+/** A cover badge's text and colours. */
+internal data class CoverBadge(val text: String, val container: Color, val content: Color)
+
+/**
+ * The badge for a game's state, or null for none. Its text is the theme's surface colour, or onSurface where that
+ * reads better: the light theme's teal is too pale for the light surface colour (about 1.7:1).
+ */
+internal fun coverBadge(inLibrary: Boolean, download: DownloadItemModel?, colors: ColorScheme): CoverBadge? {
+    val status = download?.status
+    val progress = download?.progress ?: 0f
+    val (text, container) = when {
+        status == DownloadStatus.FAILED -> "Failed" to colors.error
+        status == DownloadStatus.DOWNLOADING -> "${(progress * 100).toInt()}%" to colors.secondary
+        status == DownloadStatus.UNZIPPING || status == DownloadStatus.COPYING -> "Installing" to colors.secondary
+        inLibrary || status == DownloadStatus.COMPLETED -> "✓ In library" to colors.primary
+        else -> return null
+    }
+    val content = if (contrast(colors.surface, container) >= contrast(colors.onSurface, container)) colors.surface else colors.onSurface
+    return CoverBadge(text, container, content)
+}
+
+/** The WCAG contrast ratio of two colours, from 1 to 21. */
+internal fun contrast(a: Color, b: Color): Float {
+    val la = a.luminance() + 0.05f
+    val lb = b.luminance() + 0.05f
+    return maxOf(la, lb) / minOf(la, lb)
 }
 
 @Composable

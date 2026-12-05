@@ -56,6 +56,7 @@ import com.santiifm.milou.data.local.entity.DownloadableFileEntity
 import com.santiifm.milou.data.local.entity.splitBars
 import com.santiifm.milou.data.model.DownloadItemModel
 import com.santiifm.milou.data.model.DownloadStatus
+import com.santiifm.milou.ui.screens.browse.StatusBadge
 import com.santiifm.milou.ui.screens.browse.flagLabels
 import com.santiifm.milou.ui.screens.browse.subtitle
 import com.santiifm.milou.util.FileSizeFormat
@@ -238,28 +239,6 @@ private fun Fact(text: String) {
             style = MaterialTheme.typography.labelMedium,
             maxLines = 1,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-        )
-    }
-}
-
-/** The badge on a cover, as the result cards on top have it. */
-@Composable
-private fun StatusBadge(inLibrary: Boolean, download: DownloadItemModel?, modifier: Modifier) {
-    val status = download?.status
-    val colors = MaterialTheme.colorScheme
-    val (text, color) = when {
-        status == DownloadStatus.FAILED -> "Failed" to colors.error
-        status == DownloadStatus.DOWNLOADING -> "${((download.progress) * 100).toInt()}%" to colors.secondary
-        status == DownloadStatus.UNZIPPING || status == DownloadStatus.COPYING -> "Installing" to colors.secondary
-        inLibrary || status == DownloadStatus.COMPLETED -> "✓ In library" to colors.primary
-        else -> return
-    }
-    Surface(color = color, shape = RoundedCornerShape(6.dp), modifier = modifier) {
-        Text(
-            text,
-            style = MaterialTheme.typography.labelSmall,
-            color = colors.surface,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
         )
     }
 }
