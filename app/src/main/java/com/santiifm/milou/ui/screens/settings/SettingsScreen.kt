@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
 import com.santiifm.milou.R
+import com.santiifm.milou.ui.input.dpadSlider
 import com.santiifm.milou.ui.input.gamepadTextField
 
 @Composable
@@ -99,6 +100,7 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(32.dp)
+                .dpadSlider(uiState.concurrentDownloads.toFloat(), 1f..10f) // Milou r
         )
 
         Spacer(modifier = Modifier.height(8.dp))
@@ -118,6 +120,7 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(32.dp)
+                .dpadSlider(sliderValue, 0f..1000f) // Milou r
         )
 
         Spacer(modifier = Modifier.height(8.dp))
