@@ -131,6 +131,20 @@ it finds them and asks.
 - Removing a game in Milou r ("Remove from library") deletes only the files it installed (saves next to them stay)
   and tells Cocoon the same way.
 
+### Retro Store 3D kit (in progress)
+
+`store/stage3d/` is the 3D object kit of the coming Retro Store: the mockup's d-kit.js objects (keep cases with their
+discs so far) rebuilt as Filament meshes on one shared Engine, with a CSS-stage camera (1 world unit = 1 dp at the
+stage plane, so the mockup's layout holds), frames only while something moves, and the box art, spines and disc
+labels drawn with Canvas into a shared texture pool. Filament 1.75.1 is pinned in `app/milou-r.gradle.kts`; its native
+libraries add about 17 MB to the APK (6 MB on arm64), unused by the app until the store uses the kit.
+
+The dev build has a kit viewer (no launcher entry): `adb shell am start -n
+com.santiifm.milou.dev/com.santiifm.milou.store.stage3d.KitViewerActivity`. The top screen shows the mockup's PSP shelf
+(for a 1:1 overlay with its screenshot) and a plank of five disc cases; the bottom screen the turntable (drag it) and
+the controls. Controller: D-pad left/right selects, A focuses and opens, B closes, X spine, Y steps a download, L1/R1
+turn the turntable.
+
 ### Database
 
 Room version 6. The 2→3 migration parses every catalog row (title, regions, languages, flags, disc) and rebuilds the

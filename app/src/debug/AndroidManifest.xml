@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Milou r: debug (dev) builds only. Merged over src/main/AndroidManifest.xml, which stays upstream's. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- The 3D kit viewer (store/stage3d): no launcher entry, started with
+             adb shell am start -n com.santiifm.milou.dev/com.santiifm.milou.store.stage3d.KitViewerActivity -->
+        <activity
+            android:name="com.santiifm.milou.store.stage3d.KitViewerActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation"
+            android:exported="true"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+    </application>
+
+</manifest>
