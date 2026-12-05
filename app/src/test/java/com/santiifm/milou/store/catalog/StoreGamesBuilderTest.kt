@@ -1,9 +1,11 @@
 package com.santiifm.milou.store.catalog
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabaseLockedException
 import androidx.room.Room
 import com.santiifm.milou.data.local.MilouDatabase
 import com.santiifm.milou.data.local.entity.ConsoleEntity
+import com.santiifm.milou.data.state.RescanStateHolder
 import com.santiifm.milou.store.catalog.CatalogFixtures.FF7
 import com.santiifm.milou.store.catalog.CatalogFixtures.FF7_USA_SIZE
 import com.santiifm.milou.store.catalog.CatalogFixtures.GAME
@@ -13,17 +15,19 @@ import com.santiifm.milou.store.catalog.CatalogFixtures.PSX
 import com.santiifm.milou.store.catalog.CatalogFixtures.RA
 import com.santiifm.milou.store.catalog.CatalogFixtures.ROMPACKS
 import com.santiifm.milou.store.catalog.CatalogFixtures.entity
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -157,19 +161,107 @@ class StoreGamesBuilderTest {
     }
 
     @Test
+    fun `a game has achievements only when a version it offers has them`() = runBlocking {
+        // Aerostar's only RetroAchievements file is a French patch: no twin of the GAME version the store offers.
+        insert(
+            listOf(
+                entity(GB, "Aerostar (USA, Europe).zip", 131_072, GAME),
+                entity(GB, "Aerostar (USA, Europe) (Fr).zip", 131_072, RA),
+            )
+        )
+        builder.rebuildStale()
+
+        val aerostar = game(GB, "aerostar")!!
+        assertEquals(1, aerostar.versionCount)
+        assertEquals(1, aerostar.otherCount)
+        assertFalse(aerostar.hasAchievements)
+        assertEquals(
+            "the achievements shelf has Adventure Island, not Aerostar",
+            listOf("adventure island"),
+            db.storeGamesDao().achievementsShelf(GB, 20).map { it.game.titleKey },
+        )
+    }
+
+    @Test
     fun `a rescan that ends builds what it changed`() = runBlocking {
         builder.rebuildStale()
-        val lastRescan = MutableStateFlow(1_000L)
-        val watcher = launch(Dispatchers.Default) { builder.watchRescans(lastRescan) }
+        val rescan = RescanStateHolder()
+        val builds = Channel<Pair<Long, List<String>>>(Channel.UNLIMITED)
+        // Changed before the watcher starts: a watcher that built at once, without a rescan ending, would build it.
+        insert(listOf(entity(GB, "Tetris (World) (Rev 1).zip", 50_000)))
+        // Undispatched: the watcher has taken the current value before launch returns.
+        val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
+            builder.watchRescans(rescan.lastRescanTime) { ended, built -> builds.trySend(ended to built) }
+        }
         try {
-            insert(listOf(entity(GB, "Tetris (World) (Rev 1).zip", 50_000)))
-            delay(200)
-            assertNull("nothing happens until a rescan ends", game(GB, "tetris"))
+            assertNull(game(GB, "tetris"))
 
-            lastRescan.value = 2_000L // RescanStateHolder.setRescanning(false)
-            withTimeout(10_000) { while (game(GB, "tetris") == null) delay(20) }
+            val ended = endRescan(rescan)
+
+            assertEquals("the first build is the one after the rescan ended", ended to listOf(GB), withTimeout(HANG) { builds.receive() })
+            assertEquals("Tetris", game(GB, "tetris")?.displayTitle)
         } finally {
             watcher.cancel()
+        }
+    }
+
+    @Test
+    fun `a build that fails after a rescan doesn't stop the builds after the next ones`() = runBlocking {
+        builder.rebuildStale()
+        val dao = FailingOnce(db.storeGamesDao())
+        val watching = StoreGamesBuilder(dao)
+        val rescan = RescanStateHolder()
+        val builds = Channel<Pair<Long, List<String>>>(Channel.UNLIMITED)
+        val stopped = CompletableDeferred<Throwable>()
+        val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
+            // As StartupWork runs it: whatever ends the watcher is caught, and nothing starts it again.
+            try {
+                watching.watchRescans(rescan.lastRescanTime) { ended, built -> builds.trySend(ended to built) }
+            } catch (e: Throwable) {
+                stopped.complete(e)
+            }
+        }
+        try {
+            dao.failNext = true
+            val first = endRescan(rescan)
+            withTimeout(HANG) { dao.failed.await() } // the database was locked
+
+            insert(listOf(entity(GB, "Tetris (World) (Rev 1).zip", 50_000)))
+            val second = endRescan(rescan, after = first)
+
+            val next = withTimeout(HANG) {
+                select<Pair<Long, List<String>>?> {
+                    builds.onReceive { it }
+                    stopped.onAwait { fail("the watcher stopped: $it"); null }
+                }
+            }
+            assertEquals(second to listOf(GB), next)
+            assertEquals("Tetris", game(GB, "tetris")?.displayTitle)
+        } finally {
+            watcher.cancel()
+        }
+    }
+
+    /** A rescan that starts and ends, as RescanStateHolder records it; its end time differs from [after]'s. */
+    private fun endRescan(rescan: RescanStateHolder, after: Long = rescan.lastRescanTime.value): Long {
+        while (System.currentTimeMillis() <= after) Thread.sleep(1)
+        rescan.setRescanning(true)
+        rescan.setRescanning(false)
+        return rescan.lastRescanTime.value
+    }
+
+    /** The database, failing the next build's first query when told to, as a locked or full database would. */
+    private class FailingOnce(private val real: StoreGamesDao) : StoreGamesDao by real {
+        @Volatile var failNext = false
+        val failed = CompletableDeferred<Unit>()
+
+        override suspend fun consoleFiles(): List<ConsoleFiles> {
+            if (failNext) {
+                failNext = false
+                failed.complete(Unit)
+                throw SQLiteDatabaseLockedException("database is locked")
+            }
+            return real.consoleFiles()
         }
     }
 
@@ -198,4 +290,9 @@ class StoreGamesBuilderTest {
 
     private fun count(sql: String): Int =
         db.openHelper.readableDatabase.query(sql).use { c -> c.moveToFirst(); c.getInt(0) }
+
+    private companion object {
+        /** Only so a broken watcher fails the test instead of hanging it; nothing waits for time to pass. */
+        const val HANG = 30_000L
+    }
 }

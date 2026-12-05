@@ -51,11 +51,26 @@ class StoreGamesBuilder @Inject constructor(private val dao: StoreGamesDao) {
 
     /**
      * Runs [rebuildStale] after every rescan, refresh or start-up scrape that ends from now on ([lastRescan] is
-     * `RescanStateHolder.lastRescanTime`, set whenever one ends). Never returns.
+     * `RescanStateHolder.lastRescanTime`, set whenever one ends), and gives [onBuilt] when that rescan ended and the
+     * consoles it built. Never returns: a build that fails (a locked or full database) is logged, and the next rescan
+     * tries again. Nothing would start the watcher again for the rest of the process.
      */
-    suspend fun watchRescans(lastRescan: StateFlow<Long>) {
+    suspend fun watchRescans(
+        lastRescan: StateFlow<Long>,
+        onBuilt: (rescanEnded: Long, consoles: List<String>) -> Unit = { _, _ -> },
+    ) {
         val seen = lastRescan.value
-        lastRescan.filter { it != seen }.collect { rebuildStale() }
+        lastRescan.filter { it != seen }.collect { ended ->
+            val built = try {
+                rebuildStale()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Building the store games after a rescan failed: ${e.message}", e)
+                return@collect
+            }
+            onBuilt(ended, built)
+        }
     }
 
     private suspend fun buildLogged(consoleId: String): Boolean = try {
