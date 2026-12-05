@@ -52,14 +52,58 @@ class CartOpenTimingTest {
     }
 
     @Test
-    fun `a cartridge closes with the case's close, and a close interrupted by an open lifts at once`() {
+    fun `a cartridge closes with the case's close, keeping its stages once the open has ended`() {
         val r = rig(KitFormats.SNES)
         r.set(ObjLook(ObjState.OPEN), t0)
-        val c = t0 + 2000 * ms
-        r.set(ObjLook(ObjState.FOCUS), c)
+        r.set(ObjLook(ObjState.FOCUS), t0 + 2000 * ms)
         assertEquals(Timing.CLOSE, r.lastTiming)
-        r.set(ObjLook(ObjState.OPEN), c + 100 * ms)
-        assertEquals(Timing.OPEN_CART.undelayed(), r.lastTiming)
-        assertFalse(r.sample(c + 100 * ms + 641 * ms, RigPose()))
+        // The pose waits for the close's 120 ms delay.
+        assertEquals(r.h * 0.3f, pose(r, t0 + 2100 * ms).tz, 1e-3f)
+    }
+
+    @Test
+    fun `a close that interrupts the open, and an open that interrupts that close, move at once from where they are`() {
+        val r = rig(KitFormats.SNES)
+        r.set(ObjLook(ObjState.OPEN), t0)
+        val half = t0 + 120 * ms
+        val before = pose(r, half)
+        assertTrue("half-way lifted", before.tz > 1f && before.tz < r.h * 0.3f - 1f)
+        r.set(ObjLook(ObjState.FOCUS), half)
+        assertEquals("no staged delays", Timing.CLOSE.undelayed(), r.lastTiming)
+        val after = pose(r, half)
+        assertNoJump(before, after)
+        // Without the undelay the pose would hold for the close's 120 ms: it heads back within 40.
+        assertTrue("heads back down", pose(r, half + 40 * ms).tz < after.tz - 0.5f)
+
+        val back = half + 100 * ms
+        val b0 = pose(r, back)
+        r.set(ObjLook(ObjState.OPEN), back)
+        // The cartridge's open has no stages to drop.
+        assertEquals(Timing.OPEN_CART, r.lastTiming)
+        val b1 = pose(r, back)
+        assertNoJump(b0, b1)
+        assertTrue("lifts again at once", pose(r, back + 40 * ms).tz > b1.tz + 0.5f)
+        val end = RigPose()
+        assertFalse(r.sample(back + 641 * ms, end))
+        assertEquals(r.h * 0.3f, end.tz, 1e-3f)
+    }
+
+    @Test
+    fun `a cartridge that opens while downloading never spins, so its frames stop`() {
+        for (f in KitFormats.CARTS) {
+            val r = rig(f)
+            r.set(ObjLook(ObjState.OPEN, progress = 0.4f), t0)
+            val p = RigPose()
+            assertFalse("${f.key} still drawing after the open", r.sample(t0 + 641 * ms, p))
+            assertEquals(0f, p.spin, 0f)
+            assertFalse(r.sample(t0 + 5000 * ms, p))
+            assertEquals(0f, p.spin, 0f)
+        }
+    }
+
+    private fun assertNoJump(a: RigPose, b: RigPose) {
+        for ((x, y) in listOf(a.tz to b.tz, a.ty to b.ty, a.rx to b.rx, a.ry to b.ry, a.shadowOpacity to b.shadowOpacity)) {
+            assertEquals("no jump", x, y, 1e-3f)
+        }
     }
 }

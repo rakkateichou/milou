@@ -147,6 +147,31 @@ class CaseStateTest {
     }
 
     @Test
+    fun `reduced motion never spins the disc, so nothing draws once it is open`() {
+        val r = rig(ObjState.FOCUS)
+        r.reduced = true
+        r.set(ObjLook(ObjState.OPEN, progress = 0.4f), t0)
+        val p = RigPose()
+        assertFalse(r.sample(t0, p))
+        assertTrue("the disc is out", p.mediumOut)
+        assertEquals(0f, p.spin, 0f)
+        assertFalse(r.sample(t0 + 3000 * ms, p))
+        assertEquals(0f, p.spin, 0f)
+    }
+
+    @Test
+    fun `a queued download doesn't spin the disc, a forced spin does`() {
+        val r = rig(ObjState.FOCUS)
+        r.set(ObjLook(ObjState.OPEN, progress = 0.4f, queued = true), t0)
+        val p = RigPose()
+        assertFalse(r.sample(t0 + 3000 * ms, p))
+        assertEquals(0f, p.spin, 0f)
+        r.set(ObjLook(ObjState.OPEN, progress = 0.4f, queued = true, spin = true), t0 + 3000 * ms)
+        assertTrue(r.sample(t0 + 3750 * ms, p))
+        assertEquals(180f, p.spin, 0.5f)
+    }
+
+    @Test
     fun `a closed case never spins`() {
         val r = rig(ObjState.FOCUS)
         r.set(ObjLook(ObjState.FOCUS, progress = 0.4f), t0)

@@ -99,6 +99,8 @@ class CaseMeshTest {
     fun `colour mixes as CSS color-mix in sRGB`() {
         assertEquals(0xFF323232.toInt(), GameObject3d.mixBlack(0xFF646464.toInt(), 0.5f))
         assertEquals(0xFF000000.toInt(), GameObject3d.mixBlack(0xFFFFFFFF.toInt(), 1f))
+        // 0x65 x .5 = 50.5: a browser rounds it to 51 (0x33), truncating gives 0x32.
+        assertEquals(0xFF333333.toInt(), GameObject3d.mixBlack(0xFF656565.toInt(), 0.5f))
         assertEquals(0xFFB2B2B2.toInt(), GameObject3d.mixWhite(0xFF646464.toInt(), 0.5f))
     }
 

@@ -99,6 +99,31 @@ class MotionTest {
     }
 
     @Test
+    fun `a glide retargeted mid-flight ends exactly on its new target`() {
+        // From a value between two targets, from + (to - from) x 1 is often a hair off `to` in floats.
+        val g = Glide(0f)
+        var now = 0L
+        var target = 0f
+        for (i in 1..12) {
+            target = if (i % 2 == 1) 100f + i * 13.37f else -50.3f - i * 7.1f
+            g.set(target, now, Glide.TRACK_MS)
+            now += (37 + i * 11) * ms // mid-flight
+            val v = g.value(now)
+            assertTrue("between: $v", v != target)
+        }
+        now += Glide.TRACK_MS * ms
+        assertEquals("exactly there", target, g.value(now), 0f)
+        for (i in 1..12) {
+            // Each retarget on its own, sampled at its end.
+            val h = Glide(0f)
+            h.set(100f, 0L, Glide.TRACK_MS)
+            val t = (100f + i * 13.37f) * if (i % 2 == 0) -1f else 1f
+            h.set(t, (20 + i * 15) * ms, Glide.TRACK_MS)
+            assertEquals("retarget $i", t, h.value((20 + i * 15) * ms + Glide.TRACK_MS * ms), 0f)
+        }
+    }
+
+    @Test
     fun `the TIMES table, and a press during a running change drops the delays`() {
         assertEquals(700L, Timing.OPEN.all)
         assertEquals(500L, Timing.CLOSE.all)
