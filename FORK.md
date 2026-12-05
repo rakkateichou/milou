@@ -69,11 +69,11 @@ applied by one line at the end of `app/build.gradle.kts`.
   ones; the "concurrent downloads" setting applies to waiting downloads too (`data/service/DownloadQueue.kt`).
   Downloads are told apart by console, file name and source, so a GB and a GBC game of one name, or a game and its
   RetroAchievements twin, are two downloads (one after the other: they can share a cache path or a library folder).
-- Torrents: libtorrent's session lives as long as the app (`data/service/TorrentSessionKeeper.kt`). It starts on a
-  background thread the first time a torrent needs it, and 10 s after the last download it is paused, not stopped
-  (stopping it froze the screen for at least 0.75 s each time the last download ended). The metadata of the last few
-  torrents downloaded from is remembered, so the next file from one of them starts without fetching it from peers
-  again.
+- Torrents: libtorrent's session is started and stopped on a background thread (`data/service/TorrentSessionKeeper.kt`):
+  the first time a torrent needs it, it starts; 10 s after the last download it is paused, and after 10 minutes with
+  nothing to download it is stopped (stopping it on the main thread used to freeze the screen for at least 0.75 s
+  each time the last download ended). The metadata of the last few torrents is remembered, so the next file from one
+  of them starts without fetching it from peers again.
 - HTTP downloads (in library mode) continue where they stopped (`data/service/RangeDownload.kt`): after a dropped
   connection, Stop and Retry, or a restart, the server is asked for the rest (`Range`). Attempts that get further
   don't count; three in a row that don't fail the download. A finished file must be the size the server said, the

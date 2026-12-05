@@ -51,6 +51,8 @@ class TorrentHandleRegistry @Inject constructor(
 
     fun stop() {
         if (session.isRunning) {
+            // Milou r: the session keeper stops it after a long idle; the next download from one of these starts at once.
+            handles.forEach { (uri, handle) -> rememberMetadata(uri, handle) }
             handles.values.forEach { if (it.isValid) it.pause() }
             handles.clear()
             fetchMutexes.clear()
@@ -93,15 +95,7 @@ class TorrentHandleRegistry @Inject constructor(
         val optimizedMagnet = if (magnet.startsWith("magnet:")) FileParsingUtils.optimizeMagnetUri(magnet) else magnet
         handles.remove(optimizedMagnet)?.let { handle ->
             if (handle.isValid) {
-                // Milou r: a copy of the metadata (the handle's own goes with the torrent), for the next download.
-                if (optimizedMagnet.startsWith("magnet:")) try {
-                    val info = handle.torrentFile()?.swig()
-                    if (info != null) {
-                        metadataMemory.remember(optimizedMagnet, TorrentInfo(org.libtorrent4j.swig.torrent_info(info)))
-                    }
-                } catch (e: Exception) {
-                    Log.w(TAG, "Could not keep the metadata: ${e.message}")
-                }
+                rememberMetadata(optimizedMagnet, handle)
                 try {
                     // Milou r: also drop the torrent's part file (.<infohash>.parts): it holds the pieces shared
                     // with neighbouring files, a few MB per download, and nothing else ever deletes it.
@@ -117,6 +111,19 @@ class TorrentHandleRegistry @Inject constructor(
     }
 
     fun session(): SessionManager = session
+
+    /** Milou r: a copy of a magnet torrent's metadata (the handle's own goes with the torrent), for the next download. */
+    private fun rememberMetadata(optimizedMagnet: String, handle: TorrentHandle) {
+        if (!optimizedMagnet.startsWith("magnet:") || !handle.isValid) return
+        try {
+            val info = handle.torrentFile()?.swig()
+            if (info != null) {
+                metadataMemory.remember(optimizedMagnet, TorrentInfo(org.libtorrent4j.swig.torrent_info(info)))
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not keep the metadata: ${e.message}")
+        }
+    }
 
     private suspend fun fetchMetadata(uri: String): TorrentHandle =
         withContext(Dispatchers.IO) {

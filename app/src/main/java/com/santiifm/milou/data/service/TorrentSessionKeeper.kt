@@ -30,8 +30,9 @@ interface SessionControl {
     fun start()
 
     /**
-     * Drops every handle and ends the session. libtorrent4j's `SessionManager.stop()` sleeps 750 ms, joins its alert
-     * thread and waits for the native shutdown. The keeper never calls it: it pauses instead.
+     * Drops every handle (the registry remembers the metadata of the last few) and ends the session. libtorrent4j's
+     * `SessionManager.stop()` sleeps 750 ms, joins its alert thread and waits for the native shutdown, so the keeper
+     * calls it on its own thread, and only after a long idle. Its alert listeners stay for the next start.
      */
     fun stop()
 
@@ -61,8 +62,13 @@ class RegistrySession(private val registry: TorrentHandleRegistry) : SessionCont
  * - The session starts the first time a torrent needs it ([awake]), on the keeper's thread, never the caller's.
  *   Downloads alone don't start it (an HTTP download doesn't need it).
  * - It stays awake while a fetch holds it or a download is running ([downloadsActive]). [idleDelayMs] after the last
- *   one it is paused, never stopped, so the handles it has stay.
- * - [listener] (the progress bridge) is added once, before the session first starts.
+ *   one it is paused: the next download of a queue comes within seconds and finds its torrent there.
+ * - [stopDelayMs] after the last one it is stopped, on the keeper's thread: a paused session still keeps its DHT node,
+ *   listen sockets and port mappings, and every torrent a catalog scan added (paused, with its metadata), for as long
+ *   as the process lives. Each download releases its torrent when it finishes anyway, and the metadata of the last few
+ *   is remembered ([TorrentHandleRegistry.stop]), so stopping loses little. The next fetch starts it again.
+ * - [listener] (the progress bridge) is added once, before the session first starts; libtorrent4j keeps its
+ *   listeners across a stop.
  *
  * Every call into the session runs in [scope], whose dispatcher must run one task at a time, so the state below
  * needs no lock.
@@ -78,6 +84,7 @@ class TorrentSessionKeeper(
     ),
     private val idleDelayMs: Long = IDLE_DELAY_MS,
     private val log: (String) -> Unit = { Log.i(TAG, it) },
+    private val stopDelayMs: Long = STOP_DELAY_MS,
 ) {
     @Inject constructor(
         registry: TorrentHandleRegistry,
@@ -94,6 +101,7 @@ class TorrentSessionKeeper(
     private var started = false
     private var paused = false
     private var pauseJob: Job? = null
+    private var stopJob: Job? = null
 
     init {
         scope.launch {
@@ -137,17 +145,24 @@ class TorrentSessionKeeper(
         log("Session started")
     }
 
-    /** Resumes the session while something needs it, and pauses it [idleDelayMs] after nothing does. */
+    /**
+     * Resumes the session while something needs it, pauses it [idleDelayMs] after nothing does, and stops it
+     * [stopDelayMs] after.
+     */
     private fun settle() {
         if (!started) return
         if (holds > 0 || downloading) {
             pauseJob?.cancel()
             pauseJob = null
+            stopJob?.cancel()
+            stopJob = null
             if (paused && succeeded("resume") { session.resume() }) {
                 paused = false
                 log("Session resumed")
             }
-        } else if (!paused && pauseJob == null) {
+            return
+        }
+        if (!paused && pauseJob == null) {
             pauseJob = scope.launch {
                 delay(idleDelayMs)
                 pauseJob = null
@@ -155,6 +170,19 @@ class TorrentSessionKeeper(
                     paused = true
                     log("Session paused: nothing to download")
                 }
+            }
+        }
+        if (stopJob == null) {
+            stopJob = scope.launch {
+                delay(stopDelayMs)
+                stopJob = null
+                pauseJob?.cancel()
+                pauseJob = null
+                // Stopped or not, the next fetch starts it afresh (a failed stop has dropped the handles anyway).
+                succeeded("stop") { session.stop() }
+                started = false
+                paused = false
+                log("Session stopped: nothing to download for ${stopDelayMs / 60_000} min")
             }
         }
     }
@@ -172,6 +200,9 @@ class TorrentSessionKeeper(
 
         /** Long enough to bridge the gap to a queue's next download, which waits 1 s before it starts. */
         const val IDLE_DELAY_MS = 10_000L
+
+        /** How long the session stays paused before it is stopped (from the moment nothing needed it). */
+        const val STOP_DELAY_MS = 10 * 60_000L
     }
 }
 

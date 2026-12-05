@@ -32,20 +32,16 @@ import java.util.concurrent.TimeUnit
 /**
  * The torrent session used to be started in DownloadForegroundService.onCreate and stopped in its onDestroy, on the
  * main thread, every time the last download ended (SessionManager.stop() sleeps 750 ms, then waits for the native
- * shutdown), and the stop dropped every handle. [TorrentSessionKeeper] starts it on its own thread and pauses it when
- * nothing needs it.
+ * shutdown), and the stop dropped every handle. [TorrentSessionKeeper] starts it on its own thread, pauses it when
+ * nothing needs it, and stops it there after a long idle.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class TorrentSessionKeeperTest {
 
-    /**
-     * Records what the keeper asks of the session and on which thread. [handles] stands for the registry's handle
-     * cache: [stop] drops it, as TorrentHandleRegistry.stop() does.
-     */
+    /** Records what the keeper asks of the session and on which thread. */
     private class FakeSession : SessionControl {
         val calls = CopyOnWriteArrayList<String>()
         val threads = CopyOnWriteArrayList<Thread>()
-        val handles = mutableSetOf<String>()
         var paused = false
         var startFailures = 0
         val pausedOnce = CountDownLatch(1)
@@ -63,10 +59,7 @@ class TorrentSessionKeeperTest {
             }
         }
 
-        override fun stop() {
-            record("stop")
-            handles.clear()
-        }
+        override fun stop() = record("stop")
 
         override fun pause() {
             record("pause")
@@ -88,6 +81,7 @@ class TorrentSessionKeeperTest {
     }
 
     private val idle = TorrentSessionKeeper.IDLE_DELAY_MS
+    private val longIdle = TorrentSessionKeeper.STOP_DELAY_MS
 
     private fun TestScope.keeperOf(session: FakeSession, downloads: Flow<Boolean> = MutableStateFlow(false)) =
         TorrentSessionKeeper(session, progressBridge, downloads, backgroundScope, log = {})
@@ -117,23 +111,67 @@ class TorrentSessionKeeperTest {
     }
 
     @Test
-    fun `when nothing needs the session it is paused, not stopped, and its handles stay`() = runTest {
+    fun `when nothing needs the session it is paused, and stopped only after a long idle`() = runTest {
         val session = FakeSession()
         val keeper = keeperOf(session)
 
-        keeper.awake { session.handles += MAGNET } // the fetch caches the torrent's handle
+        keeper.awake { }
         advanceTimeBy(idle - 1)
         runCurrent()
         assertEquals(listOf("listen", "start"), session.calls)
 
         advanceTimeBy(1)
         runCurrent()
-        assertEquals(listOf("listen", "start", "pause"), session.calls)
+        assertEquals("paused, so the next download of a queue finds its torrent", listOf("listen", "start", "pause"), session.calls)
 
-        advanceTimeBy(60 * 60_000L) // an hour with nothing to do
+        advanceTimeBy(longIdle - idle - 1)
         runCurrent()
         assertEquals(listOf("listen", "start", "pause"), session.calls)
-        assertEquals(setOf(MAGNET), session.handles)
+
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals("no DHT node, sockets and paused torrents for the rest of the process", listOf("listen", "start", "pause", "stop"), session.calls)
+
+        advanceTimeBy(60 * 60_000L) // an hour more with nothing to do
+        runCurrent()
+        assertEquals(listOf("listen", "start", "pause", "stop"), session.calls)
+    }
+
+    @Test
+    fun `after the stop the next fetch starts the session again, with the listener it has`() = runTest {
+        val session = FakeSession()
+        val keeper = keeperOf(session)
+        keeper.awake { }
+        advanceTimeBy(longIdle)
+        runCurrent()
+        assertEquals(listOf("listen", "start", "pause", "stop"), session.calls)
+
+        keeper.awake { }
+
+        assertEquals("started afresh, not resumed", listOf("listen", "start", "pause", "stop", "start"), session.calls)
+        advanceTimeBy(idle)
+        runCurrent()
+        assertEquals(listOf("listen", "start", "pause", "stop", "start", "pause"), session.calls)
+    }
+
+    @Test
+    fun `a download within the long idle keeps the session from being stopped`() = runTest {
+        val downloads = MutableStateFlow(false)
+        val session = FakeSession()
+        val keeper = keeperOf(session, downloads)
+        keeper.awake { }
+        advanceTimeBy(longIdle - 1)
+        runCurrent()
+
+        downloads.value = true // the next download, its torrent's handle still there
+        advanceTimeBy(10 * longIdle)
+        runCurrent()
+        assertEquals(listOf("listen", "start", "pause", "resume"), session.calls)
+
+        downloads.value = false
+        advanceTimeBy(longIdle)
+        runCurrent()
+        assertEquals("the long idle counts from the end of that download", listOf("listen", "start", "pause", "resume", "pause", "stop"), session.calls)
     }
 
     @Test
@@ -245,7 +283,4 @@ class TorrentSessionKeeperTest {
         assertFalse(anyDownloading(emptyList()))
     }
 
-    private companion object {
-        const val MAGNET = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"
-    }
 }
