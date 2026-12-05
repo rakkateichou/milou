@@ -138,4 +138,26 @@ class DownloadProgressTracker @Inject constructor() {
         return progress >= Constants.PROGRESS_COMPLETE ||
                (currentTime - lastUpdateTime) > Constants.PROGRESS_UPDATE_INTERVAL_MS
     }
+
+    /**
+     * Milou r: sets [key]'s status to what [next] makes of the status it shows (null leaves it), in one step: a
+     * status set between a look at the entry and the write (a Stop, a failure) is never written over. Returns whether
+     * it set it.
+     */
+    fun moveDownloadStatus(key: DownloadKey, next: (DownloadStatus) -> DownloadStatus?): Boolean {
+        var moved = false
+        _downloads.update { list ->
+            moved = false
+            list.map {
+                val status = if (it.key == key) next(it.status) else null
+                if (status == null) it
+                else {
+                    moved = true
+                    val place = if (status == DownloadStatus.QUEUED) it.queuePosition else 0
+                    it.copy(status = status, queuePosition = place)
+                }
+            }
+        }
+        return moved
+    }
 }

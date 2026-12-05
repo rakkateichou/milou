@@ -1,0 +1,52 @@
+package com.santiifm.milou.data.service
+
+import com.santiifm.milou.data.model.DownloadStatus
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+
+/**
+ * Milou r: a torrent download between [DownloadService], [TorrentDownloadService] and [TorrentProgressBridge].
+ *
+ * The bridge tracks the file from the run's start until the torrent lets go of it, and polls libtorrent for it every
+ * second. It reports the torrent's own stage only: it moves an entry that is QUEUED or DOWNLOADING to DOWNLOADING,
+ * COMPLETED (the file's bytes are all in) or FAILED (libtorrent's error), and leaves one the run or the queue took
+ * further alone. Its poll used to write over anything: a failed or stopped torrent showed DOWNLOADING again a second
+ * later, and a file being copied or unzipped into the library showed COMPLETED, so the foreground service could stop
+ * under the copy.
+ */
+object TorrentRun {
+    /** What the bridge's [status] makes of an entry that shows [current]: [status], or null to leave it alone. */
+    fun bridgeMove(current: DownloadStatus?, status: DownloadStatus): DownloadStatus? =
+        status.takeIf { it != current && (current == DownloadStatus.QUEUED || current == DownloadStatus.DOWNLOADING) }
+
+    /** The status the bridge's poll gives an entry that shows [current], its file [complete] or not; null: none. */
+    fun polled(current: DownloadStatus?, complete: Boolean): DownloadStatus? =
+        bridgeMove(current, if (complete) DownloadStatus.COMPLETED else DownloadStatus.DOWNLOADING)
+
+    /**
+     * Whether the poll writes the file's progress and speed over an entry that shows [current]: up to COMPLETED. Not
+     * over an install's own progress (COPYING, UNZIPPING), nor over a stopped or failed download's.
+     */
+    fun bridgeReports(current: DownloadStatus?): Boolean =
+        current == DownloadStatus.QUEUED || current == DownloadStatus.DOWNLOADING || current == DownloadStatus.COMPLETED
+
+    /**
+     * Runs a torrent download: [run] starts it, waits for its end and moves the file, and says whether it moved it
+     * (the move lets go of the file itself). However else the run ends (FAILED, STOPPED, a failed move, an exception
+     * from the start or the move, Stop), [letGo] runs, also when the run was cancelled. A run that ended FAILED used to
+     * stay tracked: the bridge's next poll showed it downloading for good, Retry did nothing, and the torrent session
+     * and the foreground service never went idle. An error from [letGo] doesn't hide one from [run].
+     *
+     * A new run of the same download can't be tracked before [letGo] is done: the queue runs downloads of one file name
+     * one at a time, and the next one only starts once this run's job has completed.
+     */
+    suspend fun lettingGo(letGo: suspend () -> Unit, run: suspend () -> Boolean) {
+        val moved = try {
+            run()
+        } catch (e: Throwable) {
+            withContext(NonCancellable) { runCatching { letGo() }.exceptionOrNull()?.let(e::addSuppressed) }
+            throw e
+        }
+        if (!moved) withContext(NonCancellable) { letGo() }
+    }
+}

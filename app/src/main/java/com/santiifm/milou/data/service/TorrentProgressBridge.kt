@@ -95,29 +95,17 @@ class TorrentProgressBridge @Inject constructor(
             val progress = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
             val speedMBs = status.downloadPayloadRate() / (1024f * 1024f)
 
-            val state = status.state()
-            val isChecking = state == org.libtorrent4j.TorrentStatus.State.CHECKING_FILES ||
-                             state == org.libtorrent4j.TorrentStatus.State.CHECKING_RESUME_DATA
             val isFinished = TorrentFiles.isComplete(fileProgressBytes, info.fileIndex, total)
 
             val currentItem = progressTracker.downloads.value.find { it.key == key }
             val currentStatus = currentItem?.status
 
-            when {
-                isFinished && currentStatus != DownloadStatus.COMPLETED &&
-                currentStatus != DownloadStatus.UNZIPPING -> {
-                    progressTracker.updateDownloadStatus(key, DownloadStatus.COMPLETED)
-                }
-                isChecking -> {
-                    if (currentStatus != DownloadStatus.DOWNLOADING)
-                        progressTracker.updateDownloadStatus(key, DownloadStatus.DOWNLOADING)
-                }
-                !isFinished && !isChecking && currentStatus != DownloadStatus.DOWNLOADING -> {
-                    progressTracker.updateDownloadStatus(key, DownloadStatus.DOWNLOADING)
-                }
+            // Milou r: the torrent's own stage only (TorrentRun), never over a stopped, failed, copying or unzipping
+            // entry: the status in one step with what the entry shows then, as a Stop can come between.
+            progressTracker.moveDownloadStatus(key) { TorrentRun.polled(it, isFinished) }
+            if (TorrentRun.bridgeReports(currentStatus)) {
+                progressTracker.updateDownloadProgress(key, progress, speedMBs, downloaded)
             }
-
-            progressTracker.updateDownloadProgress(key, progress, speedMBs, downloaded)
         }
     }
 
@@ -167,10 +155,8 @@ class TorrentProgressBridge @Inject constructor(
                 }
             }
             .forEach { (fn, _) ->
-                val currentItem = progressTracker.downloads.value.find { it.key == fn }
-                if (currentItem?.status != DownloadStatus.UNZIPPING &&
-                    currentItem?.status != DownloadStatus.COMPLETED) {
-                    progressTracker.updateDownloadStatus(fn, DownloadStatus.COMPLETED)
+                // Milou r: only over the torrent's own stage (TorrentRun).
+                if (progressTracker.moveDownloadStatus(fn) { TorrentRun.bridgeMove(it, DownloadStatus.COMPLETED) }) {
                     Log.i(TAG, "Torrent finished: $fn — Now moving")
                 }
             }
@@ -183,7 +169,7 @@ class TorrentProgressBridge @Inject constructor(
         synchronized(this) { snapshot = tracked.toMap() }
         snapshot.entries
             .filter { (_, info) -> info.handle.infoHash() == handle.infoHash() }
-            .forEach { (fn, _) -> progressTracker.updateDownloadStatus(fn, DownloadStatus.FAILED) }
+            .forEach { (fn, _) -> failIfDownloading(fn) } // Milou r
     }
 
     private fun onTorrentError(alert: TorrentErrorAlert) {
@@ -193,8 +179,14 @@ class TorrentProgressBridge @Inject constructor(
         synchronized(this) { snapshot = tracked.toMap() }
         snapshot.entries
             .filter { (_, info) -> info.handle.infoHash() == handle.infoHash() }
-            .forEach { (fn, _) -> progressTracker.updateDownloadStatus(fn, DownloadStatus.FAILED) }
+            .forEach { (fn, _) -> failIfDownloading(fn) } // Milou r
     }
 
     companion object { private const val TAG = "TorrentProgressBridge" }
+
+    // Milou r: libtorrent's error fails the downloads still at the torrent's stage, not a finished file being moved or
+    // installed (its run ends on its own), nor a stopped one.
+    private fun failIfDownloading(key: DownloadKey) {
+        progressTracker.moveDownloadStatus(key) { TorrentRun.bridgeMove(it, DownloadStatus.FAILED) }
+    }
 }
