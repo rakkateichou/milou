@@ -63,7 +63,7 @@ object KitShapes {
         val tau = 2 * PI
         fun norm(a: Double) = ((a % tau) + tau) % tau
         val angles = ArrayList<Double>()
-        for (p in outline) angles += norm(atan2((p.y - c.y).toDouble(), (p.x - c.x).toDouble()))
+        for (p in outline) angles += norm(atan2(p.y.toDouble() - c.y, p.x.toDouble() - c.x))
         for (i in 0 until seg) angles += tau * i / seg
         angles.sort()
         val uniq = ArrayList<Double>()
@@ -79,15 +79,19 @@ object KitShapes {
         return outer to inner
     }
 
-    /** Where the ray from [c] along ([dx], [dy]) crosses [outline] (the farthest crossing). */
+    /**
+     * Where the ray from [c] along ([dx], [dy]) crosses [outline] (the farthest crossing). In doubles from the points'
+     * floats: a difference taken in floats rounds each edge its own way, and a ray through a corner then missed both of
+     * its edges.
+     */
     private fun rayExit(outline: List<P2>, c: P2, dx: Double, dy: Double): P2 {
         var best = -1.0
         for (i in outline.indices) {
             val a = outline[i]; val b = outline[(i + 1) % outline.size]
-            val ex = (b.x - a.x).toDouble(); val ey = (b.y - a.y).toDouble()
+            val ex = b.x.toDouble() - a.x; val ey = b.y.toDouble() - a.y
             val den = dx * ey - dy * ex
             if (abs(den) < 1e-12) continue
-            val ax = (a.x - c.x).toDouble(); val ay = (a.y - c.y).toDouble()
+            val ax = a.x.toDouble() - c.x; val ay = a.y.toDouble() - c.y
             val t = (ax * ey - ay * ex) / den // along the ray
             val s = (ax * dy - ay * dx) / den // along the edge
             if (t >= 0 && s >= -1e-9 && s <= 1 + 1e-9 && t > best) best = t

@@ -129,6 +129,28 @@ class CaseMeshTest {
         assertTrue(g.umdDiscZ() < 0f && g.umdDiscZ() > -g.umdThickness() / 2)
     }
 
+    /**
+     * The Thor's kit viewer died building the PSP case on the turntable (148 x 160 dp: 0.889 dp/mm): two of the UMD's
+     * arc corners lie on the window's 48 steps, and the ray through such a corner missed both of its edges by float
+     * rounding. Every size a page or shelf can give must build.
+     */
+    @Test
+    fun `the UMD builds at every size, the turntable's too`() {
+        val sizes = listOf(KitFormats.PSP.fit(148f, 160f), KitFormats.PSP.fit(150f, 136f)) +
+            (0 until 3000).map { 0.3f + it * 0.0009f }
+        for (px in sizes) for (mz in listOf(1f, 1.3f)) {
+            val g = CaseGeometry(KitFormats.PSP, px, mz)
+            val o = KitShapes.scaled(KitShapes.umd(), g.mpx)
+            val c = P2(KitShapes.UMD_CENTRE.x * g.mpx, KitShapes.UMD_CENTRE.y * g.mpx)
+            val (outer, inner) = KitShapes.aroundCircle(o, c, KitShapes.UMD_WINDOW_R * g.mpx)
+            assertEquals(outer.size, inner.size)
+            // Each outer point is on the outline: no farther from the centre than the outline reaches.
+            val reach = KitShapes.reach(o, c)
+            for (p in outer) assertTrue("px $px: $p beyond the outline", Math.hypot((p.x - c.x).toDouble(), (p.y - c.y).toDouble()) <= reach + 1e-3)
+            g.umd()
+        }
+    }
+
     @Test
     fun `a game card has its face up, its back and edge out`() {
         for (f in listOf(KitFormats.NDS, KitFormats.N3DS, KitFormats.VITA)) {
