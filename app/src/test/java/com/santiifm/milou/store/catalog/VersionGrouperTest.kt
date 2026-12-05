@@ -75,6 +75,25 @@ class VersionGrouperTest {
     }
 
     @Test
+    fun `bad dumps, alternates, pirates and debug builds go behind the other files`() {
+        val grouped = group("Q (USA).zip", "Q (USA) [b].zip", "Q (USA) (Alt).zip", "Q (USA) (Pirate).zip", "Q (USA) (Debug).zip")
+
+        assertEquals(listOf("Q (USA)"), grouped.versions.map { it.key })
+        assertEquals(
+            listOf("Q (USA) (Alt)", "Q (USA) (Debug)", "Q (USA) (Pirate)", "Q (USA) [b]"),
+            grouped.others.map { it.key }.sorted(),
+        )
+    }
+
+    @Test
+    fun `a RetroAchievements-only title offers its sets, and its subsets go behind the other files`() {
+        val grouped = group("R (USA).chd", "R (USA) (Subset - Bonus).chd", source = RA)
+
+        assertEquals(listOf("R (USA)"), grouped.versions.map { it.key })
+        assertEquals(listOf("R (USA) (Subset - Bonus)"), grouped.others.map { it.key })
+    }
+
+    @Test
     fun `a USA version is the default whenever there is one`() {
         val pool = listOf(
             "Z (Japan).zip", "Z (Europe).zip", "Z (World).zip", "Z (USA) (Rev 1).zip", "Z (USA).zip",

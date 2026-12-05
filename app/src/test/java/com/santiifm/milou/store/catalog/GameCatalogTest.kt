@@ -118,6 +118,52 @@ class GameCatalogTest {
     }
 
     @Test
+    fun `a version is in the library through its game folder`() = runBlocking {
+        // The catalog has no playlist for Final Fantasy VIII, and the library only its game folder, named after the
+        // version: no file of the version itself.
+        library(PSX, "/ROMs/psx/Final Fantasy VIII (USA)", "final fantasy viii (usa)", 0)
+
+        val versions = catalog.versions(GameKey(PSX, "final fantasy viii"))
+
+        assertEquals("Final Fantasy VIII (USA)", versions.default!!.key)
+        assertTrue(versions.default!!.inLibrary)
+    }
+
+    @Test
+    fun `a game whose only RetroAchievements file is no version's twin isn't on the achievements shelf`() = runBlocking {
+        db.downloadableFileDao().insertAll(
+            listOf(
+                entity(GB, "Aerostar (USA, Europe).zip", 131_072),
+                entity(GB, "Aerostar (USA, Europe) (Fr).zip", 131_072, RA),
+            )
+        )
+        StoreGamesBuilder(db.storeGamesDao()).rebuildStale()
+
+        assertFalse(catalog.game(GameKey(GB, "aerostar"))!!.hasAchievements)
+        val achievements = catalog.shelves().single { it.kind == ShelfKind.ACHIEVEMENTS }.games.map { it.displayTitle }
+        assertTrue("Adventure Island" in achievements)
+        assertFalse("Aerostar" in achievements)
+    }
+
+    @Test
+    fun `a folder two consoles install into is listed once, under the first, at the size of one copy`() = runBlocking {
+        // The library scanner files a shared folder's entries under every console that installs into it.
+        for (console in listOf(GBA, GB)) {
+            library(console, "/ROMs/gb/Homebrew Hero (World).gb", "homebrew hero (world)", 8_000)
+            library(console, "/ROMs/gb/Apotris", "apotris", 0)
+            library(console, "/ROMs/gb/Apotris/Apotris.gb", "apotris", 4_000)
+        }
+
+        assertEquals(
+            listOf(
+                LibraryFile(GB, "Apotris", "Apotris", "/ROMs/gb/Apotris", 4_000, isFolder = true),
+                LibraryFile(GB, "Homebrew Hero (World).gb", "Homebrew Hero", "/ROMs/gb/Homebrew Hero (World).gb", 8_000, isFolder = false),
+            ),
+            catalog.libraryFiles(),
+        )
+    }
+
+    @Test
     fun `the store's shelves`() = runBlocking {
         library(GBA, "/ROMs/gba/Apotris-v4.1.0GBA", "apotris-v4.1.0gba", 0)
         library(GBA, "/ROMs/gba/Apotris-v4.1.0GBA/Apotris.gba", "apotris", 4_194_304)
