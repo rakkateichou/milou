@@ -64,8 +64,11 @@ class TorrentHandleRegistry @Inject constructor(
 
     val isRunning: Boolean get() = session.isRunning
 
-    // Milou r: the keeper starts the session if this is its first use, and keeps it awake while this runs.
-    suspend fun getOrFetch(uri: String): TorrentHandle = sessionKeeper.get().awake { getOrFetchAwake(uri) }
+    // Milou r: the keeper starts the session if this is its first use, and keeps it awake while this runs. A torrent
+    // that isn't here yet is fetched with the speed limit lifted (TorrentSessionKeeper.fetching).
+    suspend fun getOrFetch(uri: String): TorrentHandle = sessionKeeper.get().let { keeper ->
+        keeper.awake { if (getCachedHandle(uri) != null) getOrFetchAwake(uri) else keeper.fetching { getOrFetchAwake(uri) } }
+    }
 
     private suspend fun getOrFetchAwake(uri: String): TorrentHandle = withContext(Dispatchers.IO) {
         val optimizedUri = if (uri.startsWith("magnet:")) FileParsingUtils.optimizeMagnetUri(uri) else uri

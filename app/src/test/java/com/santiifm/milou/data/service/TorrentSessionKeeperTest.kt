@@ -2,6 +2,7 @@ package com.santiifm.milou.data.service
 
 import com.santiifm.milou.data.model.DownloadItemModel
 import com.santiifm.milou.data.model.DownloadStatus
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -341,6 +342,72 @@ class TorrentSessionKeeperTest {
 
         keeper.awake { }
         assertEquals(listOf("1024"), session.limits)
+    }
+
+    @Test
+    fun `a metadata fetch runs without the speed limit, which comes back when it ends`() = runTest {
+        // On the Thor at 272 KB/s, the first start's scrape timed out (20 s) on the GameCube, PlayStation 2 and PSP
+        // torrents, whose metadata is megabytes: libtorrent counts it against the session's limit.
+        val session = FakeSession()
+        val keeper = keeperOf(session, limit = MutableStateFlow(SpeedLimit.torrentBytesPerSecond(272f)))
+        runCurrent() // the setting is read
+        var during: List<String>? = null
+
+        keeper.awake { keeper.fetching { during = session.limits.toList() } }
+
+        assertEquals("lifted while the fetch runs", listOf("278528", "0"), during)
+        assertEquals("the setting's again once it ends", listOf("278528", "0", "278528"), session.limits)
+    }
+
+    @Test
+    fun `the limit stays lifted until the last of several fetches ends`() = runTest {
+        val session = FakeSession()
+        val keeper = keeperOf(session, limit = MutableStateFlow(SpeedLimit.torrentBytesPerSecond(272f)))
+        runCurrent()
+        val first = CompletableDeferred<Unit>()
+        val second = CompletableDeferred<Unit>()
+        launch { keeper.awake { keeper.fetching { first.await() } } }
+        launch { keeper.awake { keeper.fetching { second.await() } } }
+        runCurrent()
+        assertEquals(listOf("278528", "0"), session.limits)
+
+        first.complete(Unit)
+        runCurrent()
+        assertEquals("the other fetch still runs", listOf("278528", "0"), session.limits)
+
+        second.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("278528", "0", "278528"), session.limits)
+    }
+
+    @Test
+    fun `a new limit set during a fetch is given when the fetch ends`() = runTest {
+        val limit = MutableStateFlow(SpeedLimit.torrentBytesPerSecond(272f))
+        val session = FakeSession()
+        val keeper = keeperOf(session, limit = limit)
+        runCurrent()
+        val fetched = CompletableDeferred<Unit>()
+        launch { keeper.awake { keeper.fetching { fetched.await() } } }
+        runCurrent()
+
+        limit.value = SpeedLimit.torrentBytesPerSecond(100f)
+        runCurrent()
+        assertEquals("not while the fetch runs", listOf("278528", "0"), session.limits)
+
+        fetched.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("278528", "0", "102400"), session.limits)
+    }
+
+    @Test
+    fun `with no limit set a fetch changes nothing`() = runTest {
+        val session = FakeSession()
+        val keeper = keeperOf(session, limit = MutableStateFlow(0))
+        runCurrent()
+
+        keeper.awake { keeper.fetching { } }
+
+        assertEquals("only the start's", listOf("0"), session.limits)
     }
 
     @Test

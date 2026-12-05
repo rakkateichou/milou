@@ -81,6 +81,8 @@ class RegistrySession(private val registry: TorrentHandleRegistry) : SessionCont
  * - [downloadLimit] (the speed limit setting, in bytes per second) is given to the session each time it starts, and
  *   again when it changes while the session is there. A torrent used to run at full speed whatever the setting
  *   said: libtorrent's session started with no limit, and nothing ever gave it one.
+ * - While a torrent's metadata is fetched ([fetching]) the session has no limit: libtorrent counts the metadata against
+ *   it like a download, and at 272 KB/s a big torrent's took longer than the fetch may.
  *
  * Every call into the session runs in [scope], whose dispatcher must run one task at a time, so the state below
  * needs no lock.
@@ -121,6 +123,10 @@ class TorrentSessionKeeper(
     private var stopJob: Job? = null
     /** The download limit to give the session, in bytes per second; null until the setting is read. */
     private var limit: Int? = null
+    /** The limit the session has now, as the keeper gave it; null for a new session (libtorrent's: none). */
+    private var applied: Int? = null
+    /** Metadata fetches running ([fetching]). */
+    private var fetches = 0
 
     init {
         scope.launch {
@@ -132,7 +138,7 @@ class TorrentSessionKeeper(
         scope.launch {
             downloadLimit.distinctUntilChanged().collect { bytesPerSecond ->
                 limit = bytesPerSecond
-                if (started) applyLimit()
+                syncLimit()
             }
         }
     }
@@ -159,6 +165,30 @@ class TorrentSessionKeeper(
         }
     }
 
+    /**
+     * Runs [block], which fetches a torrent's metadata, with the session's download limit lifted until the last fetch
+     * running ends; call it inside [awake], as it doesn't start the session. libtorrent counts the metadata against the
+     * limit like any download: a big torrent's (the piece hashes of a PlayStation 2 or GameCube set, megabytes) took
+     * longer than the fetch's 20 s at 272 KB/s, so on the Thor the first start's scrape failed for three consoles. A
+     * download running meanwhile goes unlimited for those seconds too.
+     */
+    suspend fun <T> fetching(block: suspend () -> T): T {
+        var counted = false
+        try {
+            withContext(NonCancellable + serial) {
+                fetches++
+                counted = true
+                syncLimit()
+            }
+            return block()
+        } finally {
+            if (counted) withContext(NonCancellable + serial) {
+                fetches--
+                syncLimit()
+            }
+        }
+    }
+
     private fun start() {
         if (!listening) {
             session.addListener(listener)
@@ -167,14 +197,27 @@ class TorrentSessionKeeper(
         session.start()
         started = true
         paused = false
+        applied = null // a new session has no limit, also after the keeper's stop
         log("Session started")
-        applyLimit() // a new session has no limit, also after the keeper's stop
+        syncLimit()
     }
 
-    private fun applyLimit() {
-        val bytesPerSecond = limit ?: return
-        if (succeeded("limit") { session.setDownloadLimit(bytesPerSecond) }) {
-            log(if (bytesPerSecond > 0) "Download limit ${bytesPerSecond / 1024} KB/s" else "No download limit")
+    /**
+     * Gives the session the limit it should have now, if it differs from what it has: none while a metadata fetch runs
+     * ([fetching]), the setting's otherwise. A new session always gets the setting's.
+     */
+    private fun syncLimit() {
+        if (!started) return
+        val setting = limit ?: return
+        val wanted = if (fetches > 0) 0 else setting
+        if (wanted == applied) return
+        if (succeeded("limit") { session.setDownloadLimit(wanted) }) {
+            applied = wanted
+            log(when {
+                fetches > 0 -> "No download limit while metadata is fetched"
+                wanted > 0 -> "Download limit ${wanted / 1024} KB/s"
+                else -> "No download limit"
+            })
         }
     }
 
@@ -215,6 +258,7 @@ class TorrentSessionKeeper(
                 succeeded("stop") { session.stop() }
                 started = false
                 paused = false
+                applied = null
                 log("Session stopped: nothing to download for ${stopDelayMs / 60_000} min")
             }
         }
