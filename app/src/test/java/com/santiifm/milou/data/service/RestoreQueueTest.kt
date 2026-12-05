@@ -5,6 +5,7 @@ import com.santiifm.milou.data.local.MilouDatabase
 import com.santiifm.milou.data.local.entity.ConsoleEntity
 import com.santiifm.milou.data.local.entity.DownloadableFileEntity
 import com.santiifm.milou.data.local.entity.ManufacturerEntity
+import com.santiifm.milou.data.local.entity.QueueEntity
 import com.santiifm.milou.data.model.DownloadStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -155,5 +156,24 @@ class RestoreQueueTest {
             saved(),
         )
         second.scope.cancel()
+    }
+
+    @Test
+    fun `a failed entry whose source left the catalog is listed from its twin, and still is after the next restart`() = runTest {
+        catalog(gameTwin) // the RetroAchievements file is gone since the entry was saved
+        db.libraryDao().putQueue(
+            QueueEntity("gameboy", raTwin.fileName, 1_000, DownloadQueue.FAILED, "Not enough space", source = "RETROACHIEVEMENTS")
+        )
+
+        repeat(2) { run ->
+            val session = Session(this, limit = 1, clock = { 1_000L })
+            session.queue.restore { session.downloads.workFor(it) }
+            runCurrent()
+            assertEquals("run ${run + 1}", listOf("gameboy/GAME/Adventure Island (USA, Europe).zip FAILED"), session.shown())
+            assertEquals("Not enough space", session.tracker.entryOf(gameTwin).message)
+            assertEquals(listOf("gameboy/GAME/Adventure Island (USA, Europe).zip FAILED 1000"), saved())
+            assertEquals("Not enough space", db.libraryDao().allQueue().single().message)
+            session.scope.cancel()
+        }
     }
 }

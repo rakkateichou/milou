@@ -20,8 +20,11 @@ internal fun catalogFile(name: String, console: String = "gameboy", source: Stri
         contentType = source,
     )
 
-/** The saved queue in memory; [writes] lists what was written, in order. */
-internal class FakeQueueStore(private val catalog: List<DownloadableFileEntity> = emptyList()) : QueueStore {
+/**
+ * The saved queue in memory; [writes] lists what was written, in order. It has no catalog: restoring is tested through
+ * RoomQueueStore and the real queries (RestoreQueueTest).
+ */
+internal class FakeQueueStore : QueueStore {
     val rows = LinkedHashMap<DownloadKey, QueueEntity>()
     val writes = mutableListOf<String>()
 
@@ -42,10 +45,8 @@ internal class FakeQueueStore(private val catalog: List<DownloadableFileEntity> 
         writes += "delete $key"
     }
 
-    override suspend fun fileFor(entry: QueueEntity) =
-        catalog.filter { it.consoleId == entry.consoleId && it.fileName == entry.fileName }
-            .sortedByDescending { it.contentType == entry.source }
-            .firstOrNull()
+    override suspend fun fileFor(entry: QueueEntity): DownloadableFileEntity? =
+        error("FakeQueueStore has no catalog; restore through RoomQueueStore")
 }
 
 /** Downloads that run until the test lets each finish, as DownloadService's work reports. */
