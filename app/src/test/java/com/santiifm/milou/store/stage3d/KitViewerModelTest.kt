@@ -1,6 +1,7 @@
 package com.santiifm.milou.store.stage3d
 
 import android.view.KeyEvent
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -119,5 +120,17 @@ class KitViewerModelTest {
         for (k in listOf(KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.KEYCODE_C)) {
             assertEquals(KitAction.SwitchSet, KitViewerModel.keyAction(k))
         }
+    }
+
+    /**
+     * The Thor's turntable showed no prints: a back waits for its screenshot, and a game without one waited on
+     * `CompletableDeferred(null)`, the overload taking a parent job, which never completes.
+     */
+    @Test
+    fun `a game without a screenshot draws its back at once`() {
+        val item = KitItem("psp-5", "Crisis Core", "PSP", 0, "Sony - PlayStation Portable", "Crisis Core (USA)")
+        val shot = shotOf<Any>(item) { error("libretro has no screenshot for it: nothing to load") }
+        assertTrue(shot.isCompleted)
+        assertNull(runBlocking { shot.await() })
     }
 }

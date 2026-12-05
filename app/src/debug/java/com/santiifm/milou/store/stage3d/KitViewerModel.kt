@@ -2,6 +2,8 @@ package com.santiifm.milou.store.stage3d
 
 import android.view.KeyEvent
 import com.santiifm.milou.store.stage3d.kit.BackFacts
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 
 /**
  * One game of the kit viewer: [row] 0 is the top shelf; [art] a box-art thumbnail name, null for a placeholder;
@@ -18,6 +20,13 @@ data class KitItem(
     val facts: BackFacts? = null,
     val snap: Boolean = false,
 )
+
+/**
+ * The in-game screenshot [item]'s back waits for: [load]'s when libretro has one, else none, at once. Named: a bare
+ * `CompletableDeferred(null)` is the overload taking a parent job, a deferred that never completes.
+ */
+fun <T : Any> shotOf(item: KitItem, load: () -> Deferred<T?>): Deferred<T?> =
+    if (item.snap) load() else CompletableDeferred(value = null)
 
 /** Which games the viewer shows: the cases (the mockup's PSP shelf, every case format) or the cartridges. */
 enum class KitSet {

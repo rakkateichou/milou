@@ -40,7 +40,6 @@ import com.santiifm.milou.store.meta.CoverColors
 import com.santiifm.milou.store.stage3d.kit.BackFacts
 import com.santiifm.milou.ui.companion.companionDisplayId
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -203,7 +202,7 @@ class KitViewerActivity : ComponentActivity() {
 
     /** The in-game screenshot for the back, when libretro has one. */
     private fun snapOf(item: KitItem): Deferred<Bitmap?> = snaps.getOrPut(item.id) {
-        if (item.snap) thumbnail(item, "Named_Snaps") else CompletableDeferred(null)
+        shotOf(item) { thumbnail(item, "Named_Snaps") }
     }
 
     private fun thumbnail(item: KitItem, kind: String): Deferred<Bitmap?> = lifecycleScope.async {
