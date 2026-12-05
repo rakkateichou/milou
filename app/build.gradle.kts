@@ -141,3 +141,6 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 }
+
+// Milou r: the fork's own build settings live in milou-r.gradle.kts.
+apply(from = "milou-r.gradle.kts")

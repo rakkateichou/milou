@@ -2,6 +2,7 @@ package com.santiifm.milou.di
 
 import android.content.Context
 import androidx.room.Room
+import com.santiifm.milou.data.local.ForkMigrations
 import com.santiifm.milou.data.local.MilouDatabase
 import com.santiifm.milou.data.local.dao.BrowseDao
 import com.santiifm.milou.data.local.dao.ConsoleDao
@@ -29,7 +30,7 @@ object DatabaseModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): MilouDatabase =
         Room.databaseBuilder(context, MilouDatabase::class.java, "milou_db")
-            .addMigrations(MilouDatabase.MIGRATION_1_2, MilouDatabase.MIGRATION_2_3, MilouDatabase.MIGRATION_3_4)
+            .addMigrations(*ForkMigrations.ALL)
             .build()
 
     @Provides

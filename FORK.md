@@ -28,6 +28,9 @@ The keystore is also kept off GitHub; without it no update can be installed over
 Local release build: put the keystore and a `keystore.properties` (`storeFile`, `storePassword`, `keyAlias`,
 `keyPassword`) in the repository root (both are gitignored), then `./gradlew :app:assembleRelease`.
 
+The fork's own build settings (Room's schemas, the fork's dependencies) are in `app/milou-r.gradle.kts`, applied by
+one line at the end of `app/build.gradle.kts`.
+
 ## What the fork changes
 
 - **Browse** is the start screen: the whole catalog as a grid or list with box art, full-text search, filters
@@ -69,5 +72,10 @@ it finds them and asks.
 
 ### Database
 
-Room version 3. The 2→3 migration parses every catalog row (title, regions, languages, flags, disc) and rebuilds the
+Room version 4. The 2→3 migration parses every catalog row (title, regions, languages, flags, disc) and rebuilds the
 FTS index, so the original app's database carries over.
+
+Room exports each version's schema to `app/schemas/`. The migrations are listed in `data/local/ForkSchema.kt`.
+`MigrationHarnessTest` runs them on a database made from the exported v4 schema and on the schema of the Thor's real
+database (`milou_db-4-thor.sql` in the test resources, which went through 2→3→4), and checks that the rows survive. A
+new version bumps `MilouDatabase.version`, appends its migration to `ForkMigrations.ALL` and commits the new schema.
