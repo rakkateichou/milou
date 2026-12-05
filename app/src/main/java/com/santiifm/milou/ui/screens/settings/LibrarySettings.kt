@@ -58,6 +58,7 @@ import com.santiifm.milou.data.local.DEFAULT_LIBRARY_ROOT
 import com.santiifm.milou.data.local.dao.ConsoleDao
 import com.santiifm.milou.data.local.dao.LibraryDao
 import com.santiifm.milou.data.repository.SettingsRepository
+import com.santiifm.milou.ui.input.gamepadTextField
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -216,7 +217,7 @@ fun LibrarySettingsSection(viewModel: LibrarySettingsViewModel = hiltViewModel()
             singleLine = true,
             isError = rootError != null,
             supportingText = { Text(rootError ?: "${state.entries} games found${if (state.scanning) " · scanning…" else ""}") },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().gamepadTextField(),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (rootText.trim().trimEnd('/') != state.root) {
@@ -339,7 +340,7 @@ private fun FolderDialog(c: ConsoleFolder, onDismiss: () -> Unit, onSave: (Strin
                     onValueChange = { text = it },
                     singleLine = true,
                     label = { Text("Folder") },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().gamepadTextField(),
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     PlatformCatalog.ALL.forEach { p ->

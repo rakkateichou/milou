@@ -33,8 +33,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -47,23 +45,25 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -75,12 +75,12 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
 import com.santiifm.milou.R
+import com.santiifm.milou.core.browse.FilterSpec
 import com.santiifm.milou.core.browse.SortField
 import com.santiifm.milou.core.naming.RomName
 import com.santiifm.milou.data.local.dao.BrowseRow
@@ -93,6 +93,7 @@ import com.santiifm.milou.ui.input.GamepadShortcutHandler
 import com.santiifm.milou.ui.input.focusRing
 import com.santiifm.milou.ui.navigation.NavRoutes
 import com.santiifm.milou.util.FileSizeFormat
+import kotlinx.coroutines.launch
 import java.text.NumberFormat
 
 @Composable
@@ -117,10 +118,38 @@ fun BrowseScreen(
 
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
+    val inputModes = LocalInputModeManager.current
+    val cards = remember { CardFocusMemory() }
+    val onCardFocus: (BrowseRow, Boolean) -> Unit = { row, focused -> cards.onFocusChanged(row.file.id, focused) }
     // L1/R1/Select replace the results under the focused game: focus moves to the new first game once it loads.
     var focusFirstPending by remember { mutableStateOf(false) }
     var firstFocusGen by remember { mutableIntStateOf(0) }
     val resultsChangedByButton: () -> Unit = { if (!showFilters) focusFirstPending = true }
+
+    // The search field: B, Search/Enter and Back leave it for the results. Without a new search that's the game
+    // focused before (Y pressed by accident), otherwise the first result, once it has loaded.
+    var searchFocused by remember { mutableStateOf(false) }
+    var specAtSearch by remember { mutableStateOf<FilterSpec?>(null) }
+    val leaveSearch: () -> Unit = {
+        keyboard?.hide()
+        if (inputModes.inputMode != InputMode.Keyboard) inputModes.requestInputMode(InputMode.Keyboard)
+        val s = viewModel.state.value
+        val last = cards.lastFocusedId
+        when (searchExit(s.spec != specAtSearch, s.spec != s.rowsSpec, s.rows.isNotEmpty(), last != null && cards.isAttached(last))) {
+            SearchExit.LAST_CARD -> if (last != null) cards.focus(last)
+            SearchExit.FIRST_RESULT -> {
+                scope.launch { if (s.grid) gridState.scrollToItem(0) else listState.scrollToItem(0) }
+                BrowseFocus.focusFirst()
+                firstFocusGen++
+            }
+            SearchExit.FIRST_WHEN_LOADED -> {
+                focusFirstPending = true // the results effect below finishes it
+                BrowseFocus.focusFirst()
+            }
+            SearchExit.CHIPS -> focusManager.moveFocus(FocusDirection.Down)
+        }
+    }
 
     // A new console, sort, filter or search shows its results from the top (a library rescan keeps the place).
     val rowsSpec = state.rowsSpec
@@ -129,6 +158,7 @@ fun BrowseScreen(
         val previous = shownRowsSpec.value
         shownRowsSpec.value = rowsSpec
         if (rowsSpec == null || previous == null || previous == rowsSpec) return@LaunchedEffect
+        cards.resultsReplaced()
         if (state.grid) gridState.scrollToItem(0) else listState.scrollToItem(0)
         if (focusFirstPending) {
             focusFirstPending = false
@@ -154,8 +184,10 @@ fun BrowseScreen(
     }
     // B closes the filter panel before it leaves the screen.
     BackHandler(enabled = showFilters) { showFilters = false }
+    // Back (gesture, a keyboard's Esc) with the on-screen keyboard closed leaves the search field, not the app.
+    BackHandler(enabled = searchFocused && !showFilters) { leaveSearch() }
     // Focus back on the filter button when the panel closes, so the D-pad doesn't start over in the rail.
-    val inputMode = LocalInputModeManager.current.inputMode
+    val inputMode = inputModes.inputMode
     var panelWasOpen by remember { mutableStateOf(false) }
     LaunchedEffect(showFilters) {
         if (showFilters) {
@@ -179,25 +211,20 @@ fun BrowseScreen(
         Column(modifier = Modifier.weight(1f).fillMaxHeight().padding(horizontal = 12.dp)) {
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = state.spec.query,
-                    onValueChange = viewModel::setQuery,
-                    singleLine = true,
-                    placeholder = { Text("Search  (Y)") },
-                    leadingIcon = { Icon(painterResource(R.drawable.ic_search), contentDescription = null) },
-                    trailingIcon = {
-                        if (state.spec.query.isNotEmpty()) {
-                            IconButton(onClick = { viewModel.setQuery("") }, modifier = Modifier.focusRing(CircleShape)) {
-                                Icon(painterResource(R.drawable.ic_clear_filter), contentDescription = "Clear search")
-                            }
+                BrowseSearchField(
+                    query = state.spec.query,
+                    onQueryChange = viewModel::setQuery,
+                    onLeave = leaveSearch,
+                    onFocusChange = { focused ->
+                        if (focused && !searchFocused) {
+                            specAtSearch = viewModel.state.value.spec
+                            // A first card showing up now must not pull the focus out of the field while typing.
+                            BrowseFocus.focusTakenElsewhere()
                         }
+                        searchFocused = focused
                     },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = {
-                        keyboard?.hide()
-                        focusManager.clearFocus()
-                    }),
-                    modifier = Modifier.weight(1f).focusRequester(searchFocus),
+                    focusRequester = searchFocus,
+                    modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(8.dp))
                 SortButton(state.spec.sort, state.spec.ascending, viewModel::setSort)
@@ -231,7 +258,8 @@ fun BrowseScreen(
                 }
                 Spacer(Modifier.weight(1f))
                 Text(
-                    "A open · X filters · Y search · L1/R1 console · Select sort",
+                    if (searchFocused) "A keyboard · B results · D-pad moves out"
+                    else "A open · X filters · Y search · L1/R1 console · Select sort",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                     maxLines = 1,
@@ -265,9 +293,9 @@ fun BrowseScreen(
                     Button(onClick = { navController.navigate(NavRoutes.Sources.route) }) { Text("Sources") }
                 }
             } else if (state.grid) {
-                ResultsGrid(state, gridState, firstFocusGen, downloads, labels, viewModel, openDetails)
+                ResultsGrid(state, gridState, firstFocusGen, cards, onCardFocus, downloads, labels, viewModel, openDetails)
             } else {
-                ResultsList(state, listState, firstFocusGen, downloads, labels, viewModel, openDetails)
+                ResultsList(state, listState, firstFocusGen, cards, onCardFocus, downloads, labels, viewModel, openDetails)
             }
         }
     }
@@ -328,6 +356,8 @@ private fun ResultsGrid(
     state: BrowseUiState,
     gridState: LazyGridState,
     focusGen: Int,
+    cards: CardFocusMemory,
+    onFocus: (BrowseRow, Boolean) -> Unit,
     downloads: Map<String, DownloadItemModel>,
     labels: Map<String, String>,
     viewModel: BrowseViewModel,
@@ -346,7 +376,7 @@ private fun ResultsGrid(
         modifier = Modifier.fillMaxSize(),
     ) {
         items(state.rows, key = { it.file.id }) { row ->
-            GameCard(row, downloads[row.file.fileName], labels[row.file.consoleId] ?: "", open, isFirst = row === state.rows.firstOrNull(), focusGen)
+            GameCard(row, downloads[row.file.fileName], labels[row.file.consoleId] ?: "", open, isFirst = row === state.rows.firstOrNull(), focusGen, cards, onFocus)
         }
     }
 }
@@ -356,6 +386,8 @@ private fun ResultsList(
     state: BrowseUiState,
     listState: LazyListState,
     focusGen: Int,
+    cards: CardFocusMemory,
+    onFocus: (BrowseRow, Boolean) -> Unit,
     downloads: Map<String, DownloadItemModel>,
     labels: Map<String, String>,
     viewModel: BrowseViewModel,
@@ -372,7 +404,7 @@ private fun ResultsList(
         modifier = Modifier.fillMaxSize(),
     ) {
         items(state.rows, key = { it.file.id }) { row ->
-            GameRow(row, downloads[row.file.fileName], labels[row.file.consoleId] ?: "", open, isFirst = row === state.rows.firstOrNull(), focusGen)
+            GameRow(row, downloads[row.file.fileName], labels[row.file.consoleId] ?: "", open, isFirst = row === state.rows.firstOrNull(), focusGen, cards, onFocus)
         }
     }
 }
@@ -381,10 +413,15 @@ private fun ResultsList(
  * Focus handling shared by cards and rows: focus starts on the first game and comes back to the game last opened.
  * Only with a D-pad/keyboard: in touch mode cards can't take focus, so the target waits until a key is pressed.
  * [focusGen] changes when the results were replaced by a button press and the first game should take focus again.
+ * The card is registered in [cards] while it's composed.
  */
 @Composable
-private fun rememberCardFocus(id: Long, isFirst: Boolean, focusGen: Int): FocusRequester {
+private fun rememberCardFocus(id: Long, isFirst: Boolean, focusGen: Int, cards: CardFocusMemory): FocusRequester {
     val requester = remember { FocusRequester() }
+    DisposableEffect(id, cards) {
+        cards.attach(id, requester)
+        onDispose { cards.detach(id, requester) }
+    }
     val inputMode = LocalInputModeManager.current.inputMode
     LaunchedEffect(id, inputMode, focusGen) {
         if (inputMode == InputMode.Keyboard && BrowseFocus.claim(id, isFirst)) {
@@ -402,10 +439,12 @@ private fun GameCard(
     open: (DownloadableFileEntity) -> Unit,
     isFirst: Boolean,
     focusGen: Int,
+    cards: CardFocusMemory,
+    onFocus: (BrowseRow, Boolean) -> Unit,
 ) {
     val file = row.file
     var focused by remember { mutableStateOf(false) }
-    val requester = rememberCardFocus(file.id, isFirst, focusGen)
+    val requester = rememberCardFocus(file.id, isFirst, focusGen, cards)
     Surface(
         onClick = { open(file) },
         shape = RoundedCornerShape(10.dp),
@@ -414,7 +453,7 @@ private fun GameCard(
         tonalElevation = if (focused) 6.dp else 1.dp,
         modifier = Modifier
             .focusRequester(requester)
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged { focused = it.isFocused; onFocus(row, it.isFocused) }
             .graphicsLayer { val s = if (focused) 1.04f else 1f; scaleX = s; scaleY = s },
     ) {
         Column {
@@ -461,10 +500,12 @@ private fun GameRow(
     open: (DownloadableFileEntity) -> Unit,
     isFirst: Boolean,
     focusGen: Int,
+    cards: CardFocusMemory,
+    onFocus: (BrowseRow, Boolean) -> Unit,
 ) {
     val file = row.file
     var focused by remember { mutableStateOf(false) }
-    val requester = rememberCardFocus(file.id, isFirst, focusGen)
+    val requester = rememberCardFocus(file.id, isFirst, focusGen, cards)
     Surface(
         onClick = { open(file) },
         shape = RoundedCornerShape(8.dp),
@@ -473,7 +514,7 @@ private fun GameRow(
         modifier = Modifier
             .fillMaxWidth()
             .focusRequester(requester)
-            .onFocusChanged { focused = it.isFocused },
+            .onFocusChanged { focused = it.isFocused; onFocus(row, it.isFocused) },
     ) {
         Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
             CoverImage(file, label, modifier = Modifier.size(52.dp).clip(RoundedCornerShape(6.dp)), compact = true)

@@ -1,0 +1,70 @@
+package com.santiifm.milou.ui.screens.browse
+
+import androidx.compose.ui.focus.FocusRequester
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CardFocusMemoryTest {
+    @Test
+    fun `a gain sets the focused and the last card`() {
+        val cards = CardFocusMemory()
+        assertTrue(cards.onFocusChanged(5, true))
+        assertEquals(5L, cards.focusedId)
+        assertEquals(5L, cards.lastFocusedId)
+        assertFalse(cards.onFocusChanged(5, false))
+        assertNull(cards.focusedId)
+        assertEquals("the last card stays for B out of the search", 5L, cards.lastFocusedId)
+    }
+
+    @Test
+    fun `the not-focused report of another card attaching changes nothing`() {
+        val cards = CardFocusMemory()
+        cards.onFocusChanged(5, true)
+        assertFalse(cards.onFocusChanged(9, false))
+        assertEquals(5L, cards.focusedId)
+        assertEquals(5L, cards.lastFocusedId)
+    }
+
+    @Test
+    fun `new results forget the last card`() {
+        val cards = CardFocusMemory()
+        cards.onFocusChanged(5, true)
+        cards.onFocusChanged(5, false)
+        cards.resultsReplaced()
+        assertNull(cards.lastFocusedId)
+    }
+
+    @Test
+    fun `detach drops the card, but only its own requester`() {
+        val cards = CardFocusMemory()
+        val first = FocusRequester()
+        val second = FocusRequester()
+        cards.attach(5, first)
+        assertTrue(cards.isAttached(5))
+        cards.attach(5, second) // the card composed again before the old one was disposed
+        cards.detach(5, first)
+        assertTrue(cards.isAttached(5))
+        cards.detach(5, second)
+        assertFalse(cards.isAttached(5))
+        assertFalse(cards.focus(5))
+        assertFalse("never composed", cards.focus(7))
+    }
+
+    @Test
+    fun `search exit`() {
+        // Y by accident (nothing typed) goes back to the card, whatever the rest says.
+        assertEquals(SearchExit.LAST_CARD, searchExit(specChanged = false, loading = false, hasRows = true, lastCardComposed = true))
+        assertEquals(SearchExit.LAST_CARD, searchExit(specChanged = false, loading = true, hasRows = false, lastCardComposed = true))
+        // A new search: only ever the results, never the old card.
+        assertEquals(SearchExit.FIRST_WHEN_LOADED, searchExit(specChanged = true, loading = true, hasRows = true, lastCardComposed = true))
+        assertEquals(SearchExit.FIRST_RESULT, searchExit(specChanged = true, loading = false, hasRows = true, lastCardComposed = true))
+        assertEquals(SearchExit.CHIPS, searchExit(specChanged = true, loading = false, hasRows = false, lastCardComposed = false))
+        // No card to go back to.
+        assertEquals(SearchExit.FIRST_RESULT, searchExit(specChanged = false, loading = false, hasRows = true, lastCardComposed = false))
+        assertEquals(SearchExit.FIRST_WHEN_LOADED, searchExit(specChanged = false, loading = true, hasRows = false, lastCardComposed = false))
+        assertEquals(SearchExit.CHIPS, searchExit(specChanged = false, loading = false, hasRows = false, lastCardComposed = false))
+    }
+}
