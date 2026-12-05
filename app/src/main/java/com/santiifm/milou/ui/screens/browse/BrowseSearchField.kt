@@ -9,6 +9,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -19,7 +20,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import com.santiifm.milou.R
 import com.santiifm.milou.ui.input.focusRing
 import com.santiifm.milou.ui.input.gamepadTextField
@@ -41,9 +44,21 @@ internal fun BrowseSearchField(
 ) {
     var focused by remember { mutableStateOf(false) }
     BackHandler(enabled = focused && leaveOnBack, onBack = onLeave)
+    // Milou r: the caret kept here, the way BasicTextField(String) keeps it, so that taking the focus can put it after
+    // the query: Y (or the D-pad, then A) adds to the search instead of typing in front of it. A tap still puts the
+    // caret where it lands (the tap sets it after the focus).
+    var field by remember { mutableStateOf(TextFieldValue(query, TextRange(query.length))) }
+    val shown = field.copy(text = query)
+    SideEffect { if (shown.selection != field.selection || shown.composition != field.composition) field = shown }
+    var lastQuery by remember(query) { mutableStateOf(query) }
     OutlinedTextField(
-        value = query,
-        onValueChange = onQueryChange,
+        value = shown,
+        onValueChange = {
+            field = it
+            val changed = it.text != lastQuery
+            lastQuery = it.text
+            if (changed) onQueryChange(it.text)
+        },
         singleLine = true,
         placeholder = { Text("Search  (Y)") },
         leadingIcon = { Icon(painterResource(R.drawable.ic_search), contentDescription = null) },
@@ -59,6 +74,7 @@ internal fun BrowseSearchField(
         modifier = modifier
             .focusRequester(focusRequester)
             .onFocusChanged {
+                if (it.isFocused && !focused) field = TextFieldValue(query, TextRange(query.length))
                 focused = it.isFocused
                 onFocusChange(it.isFocused)
             }

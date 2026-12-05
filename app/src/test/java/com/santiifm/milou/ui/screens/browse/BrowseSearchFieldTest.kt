@@ -160,10 +160,28 @@ class BrowseSearchFieldTest {
         assertEquals(TextRange(2), selection())
 
         focusField()
+        field.performTextInputSelection(TextRange(2))
         assertTrue(press(AndroidKeyEvent.KEYCODE_DPAD_RIGHT, hat))
         rule.onNodeWithTag("right").assertIsFocused()
         assertEquals("mario", text())
         assertEquals(TextRange(2), selection())
+    }
+
+    @Test
+    fun `taking the focus puts the caret after the query, so typing adds to the search`() {
+        focusField()
+        assertEquals(TextRange(5), selection())
+        field.performTextInput("x")
+        assertEquals("mariox", query)
+
+        // also when the caret was left elsewhere, or the query changed while the field didn't have the focus
+        field.performTextInputSelection(TextRange(1))
+        assertTrue(press(AndroidKeyEvent.KEYCODE_DPAD_DOWN, hat))
+        rule.runOnIdle { query = "zelda" }
+        focusField()
+        assertEquals(TextRange(5), selection())
+        field.performTextInput("s")
+        assertEquals("zeldas", query)
     }
 
     @Test
