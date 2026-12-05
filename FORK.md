@@ -108,8 +108,9 @@ it finds them and asks.
 
 ### Database
 
-Room version 4. The 2→3 migration parses every catalog row (title, regions, languages, flags, disc) and rebuilds the
-FTS index, so the original app's database carries over.
+Room version 5. The 2→3 migration parses every catalog row (title, regions, languages, flags, disc) and rebuilds the
+FTS index, so the original app's database carries over. 4→5 keys the download queue by console, file name and source
+(`DownloadQueueKey`): a saved entry gets the source of the catalog file it stands for, GAME when the file has twins.
 
 Room exports each version's schema to `app/schemas/`. The migrations are listed in `data/local/ForkSchema.kt`.
 `MigrationHarnessTest` runs them on a database made from the exported v4 schema and on the schema of the Thor's real

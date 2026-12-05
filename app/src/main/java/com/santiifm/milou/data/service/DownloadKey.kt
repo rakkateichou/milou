@@ -10,9 +10,15 @@ import com.santiifm.milou.data.model.DownloadItemModel
  * - 5,074 (console, file name) pairs are twins from a console's two sources, its games and its RetroAchievements
  *   sets ("Adventure Island (USA, Europe).zip" in both).
  *
- * [source] is the file's contentType (GAME, RETROACHIEVEMENTS, MISCELLANEOUS). The bundled catalog has at most one
- * source of each type per console, so it tells them apart; unlike a row id or a magnet link it stays the same when a
- * source is rescanned or its torrent is replaced, so a saved queue still finds its file.
+ * [source] is the file's contentType (GAME, RETROACHIEVEMENTS, MISCELLANEOUS), not an identity of the source: the key
+ * assumes at most one source of each type per console. The bundled catalog keeps to that, so the type tells its
+ * sources apart; unlike a row id or a magnet link it stays the same when a source is rescanned or its torrent is
+ * replaced, so a saved queue still finds its file.
+ *
+ * A source added on the Sources screen (Add URL, with a type the user picks) can break the assumption: two GAME sources
+ * of one console with a file of the same name are one download to the queue, and a restore takes the row
+ * BrowseDao.queuedFile finds first (the lowest id), which may be the other source's. The store plan drops that screen
+ * with the old UI. Until then, nothing that outlives a download (install ownership, say) should be keyed on this.
  */
 data class DownloadKey(val consoleId: String, val fileName: String, val source: String) {
 
