@@ -35,6 +35,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -124,13 +125,16 @@ private fun BrowseGame(game: CompanionGame, downloads: List<DownloadItemModel>, 
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().height(56.dp)) {
                 val action = game.action
-                HoldButton(
-                    label = action.label,
-                    onHeld = { actions.act(game.file, action) },
-                    enabled = action != GameAction.BUSY,
-                    icon = iconFor(action),
-                    modifier = Modifier.weight(1.4f).fillMaxHeight(),
-                )
+                // A new game under the D-pad on top, or its download moving on, cancels a hold in progress.
+                key(game.file.id, action) {
+                    HoldButton(
+                        label = action.label,
+                        onHeld = { actions.act(game.file, action) },
+                        enabled = action != GameAction.BUSY,
+                        icon = iconFor(action),
+                        modifier = Modifier.weight(1.4f).fillMaxHeight(),
+                    )
+                }
                 FilledTonalButton(
                     onClick = open,
                     shape = RoundedCornerShape(16.dp),
@@ -347,12 +351,15 @@ private fun ThisGame(game: CompanionGame, actions: CompanionActions, cover: Cove
             }
             Spacer(Modifier.width(8.dp))
             val action = game.action
-            HoldIconButton(
-                icon = iconFor(action),
-                contentDescription = action.label,
-                onHeld = { actions.act(game.file, action) },
-                enabled = action != GameAction.BUSY,
-            )
+            // Another version opened on top, or the download moving on, cancels a hold in progress.
+            key(game.file.id, action) {
+                HoldIconButton(
+                    icon = iconFor(action),
+                    contentDescription = action.label,
+                    onHeld = { actions.act(game.file, action) },
+                    enabled = action != GameAction.BUSY,
+                )
+            }
         }
     }
 }

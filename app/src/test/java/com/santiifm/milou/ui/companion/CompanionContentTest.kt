@@ -2,11 +2,16 @@ package com.santiifm.milou.ui.companion
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import com.santiifm.milou.data.local.dao.BrowseRow
@@ -92,6 +97,60 @@ class CompanionContentTest {
         rule.onNodeWithText("Keep holding").performTouchInput { up() }
         rule.mainClock.advanceTimeBy(100)
         assertEquals(listOf(5L to GameAction.DOWNLOAD), actions.acted)
+    }
+
+    private fun downloading(game: GameFacts) =
+        DownloadItemModel(game.file.name, game.file.fileName, 3.4f, 0.62f, 10_000, 6_200, DownloadStatus.DOWNLOADING)
+
+    /** Holds [label] for 700 ms, and at 300 ms the page changes to [then] under the thumb. */
+    private fun holdWhileChanging(first: CompanionUi, then: CompanionUi, label: String, byDescription: Boolean = false) {
+        var ui by mutableStateOf(first)
+        rule.setContent { MilouTheme { CompanionContent(ui, actions, cover) } }
+        rule.mainClock.autoAdvance = false
+        val button = if (byDescription) rule.onNodeWithContentDescription(label) else rule.onNodeWithText(label)
+        button.performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(300)
+        ui = then
+        rule.mainClock.advanceTimeBy(400)
+        rule.onRoot().performTouchInput { up() }
+        rule.mainClock.advanceTimeBy(100)
+    }
+
+    @Test
+    fun `a hold on one game never acts on the next one the D-pad moves to`() {
+        val worms = GameFacts(file(6, "Worms (World)", title = "Worms"), "GBA", inLibrary = false, loaded = true)
+        holdWhileChanging(
+            CompanionUi(page = CompanionPage.BROWSE, game = CompanionGame(snakes, downloading(snakes))),
+            CompanionUi(page = CompanionPage.BROWSE, game = CompanionGame(worms, downloading(worms))),
+            "Hold to stop",
+        )
+        assertTrue("neither game is stopped", actions.acted.isEmpty())
+    }
+
+    @Test
+    fun `a hold to stop is cancelled when the download finishes under the thumb`() {
+        val done = downloading(snakes).copy(status = DownloadStatus.COMPLETED, progress = 1f)
+        holdWhileChanging(
+            CompanionUi(page = CompanionPage.BROWSE, game = CompanionGame(snakes, downloading(snakes))),
+            CompanionUi(page = CompanionPage.BROWSE, game = CompanionGame(snakes, done)),
+            "Hold to stop",
+        )
+        assertTrue("no download again", actions.acted.isEmpty())
+    }
+
+    @Test
+    fun `a hold on a game's page is cancelled when its download moves on`() {
+        fun page(download: DownloadItemModel) = CompanionUi(
+            page = CompanionPage.DETAILS,
+            details = CompanionDetails(5, CompanionGame(snakes, download), emptyList(), emptyList(), DetailsTab.QUEUE),
+        )
+        holdWhileChanging(
+            page(downloading(snakes)),
+            page(downloading(snakes).copy(status = DownloadStatus.FAILED)),
+            "Hold to stop",
+            byDescription = true,
+        )
+        assertTrue("no retry", actions.acted.isEmpty())
     }
 
     @Test

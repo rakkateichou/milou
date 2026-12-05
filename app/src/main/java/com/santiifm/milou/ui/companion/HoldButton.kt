@@ -177,6 +177,10 @@ private fun holdFill(pressed: Boolean): () -> Float {
 /**
  * The hold gesture. The press is consumed, so a row under the button doesn't take it as a tap of its own; a list
  * that scrolls consumes the moves, which cancels the hold.
+ *
+ * A hold does what the button did when the thumb went down, not what it shows by the time the hold is complete (a
+ * download can finish or fail meanwhile). Callers whose button can come to mean another game or another action
+ * mid-press key it on those, so such a press is cancelled.
  */
 @Composable
 private fun Modifier.holdToConfirm(
@@ -193,6 +197,7 @@ private fun Modifier.holdToConfirm(
         if (!enabled) return@pointerInput
         awaitEachGesture {
             awaitFirstDown().consume()
+            val action = held // as pressed
             pressed(true)
             val outcome = try {
                 withTimeoutOrNull(HOLD_MS) {
@@ -208,7 +213,7 @@ private fun Modifier.holdToConfirm(
             when (outcome) {
                 HoldOutcome.HELD -> {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    held()
+                    action()
                     waitForUpOrCancellation()?.consume()
                 }
                 HoldOutcome.RELEASED -> tooShort()

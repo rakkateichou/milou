@@ -11,6 +11,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
@@ -86,6 +89,24 @@ class HoldButtonTest {
         rule.mainClock.advanceTimeBy(100)
         assertEquals(0, held)
         rule.onNodeWithText("Keep holding").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a hold does what the button did when it was pressed`() {
+        var target by mutableStateOf("stop A")
+        val done = mutableListOf<String>()
+        rule.setContent {
+            val now = target
+            HoldButton("Hold", onHeld = { done += now }, modifier = Modifier.size(240.dp, 56.dp).testTag("hold"))
+        }
+        rule.mainClock.autoAdvance = false
+        button.performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(300)
+        target = "download A again" // the download finished under the thumb
+        rule.mainClock.advanceTimeBy(400)
+        button.performTouchInput { up() }
+        rule.mainClock.advanceTimeBy(100)
+        assertEquals(listOf("stop A"), done)
     }
 
     @Test
