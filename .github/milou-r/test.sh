@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for pr-apk.sh and check-schemas.sh, each case in a scratch repository: bash .github/milou-r/test.sh
+# Tests for pr-apk.sh, check-schemas.sh and replay.sh, each case in a scratch repository: bash .github/milou-r/test.sh
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 scratch=$(mktemp -d)
@@ -40,6 +40,17 @@ expect_schemas() {
     pass) [ $code = 0 ] || fail "should pass: $out" ;;
     fail) [ $code != 0 ] || fail "should fail: $out" ;;
   esac
+}
+# Runs replay.sh onto the branch upstream; expect_replay pass|fail. It must leave no worktree and HEAD where it was.
+expect_replay() {
+  local head; head=$(git rev-parse HEAD)
+  out=$(bash "$here/replay.sh" upstream 2>&1); code=$?
+  case $1 in
+    pass) [ $code = 0 ] || fail "should pass: $out" ;;
+    fail) [ $code != 0 ] || fail "should fail: $out" ;;
+  esac
+  [ "$(git worktree list | wc -l)" -eq 1 ] || fail "left a worktree: $(git worktree list)"
+  [ "$(git rev-parse HEAD)" = "$head" ] || fail "moved HEAD"
 }
 
 case="pr-apk: the database is the release's: the APK goes over it"
@@ -123,6 +134,42 @@ case="schemas: a released schema deleted"
 before=$failures
 repo deleted; release 1.0.5-r.15; git rm -q "$schema/4.json"; commit "no 4.json"
 expect_schemas 1.0.5-r.15 fail
+[ $failures = "$before" ] && pass
+
+case="replay: straight-line commits replay onto upstream, which moved"
+before=$failures
+repo straight; git branch upstream
+printf 'fork
+' > FORK.md; commit "fork 1"; printf 'more
+' >> FORK.md; commit "fork 2"
+git checkout -q upstream; printf 'upstream
+' > README.md; commit "upstream moved"; git checkout -q -
+expect_replay pass
+grep -q "The fork's 2 commits replay onto upstream" <<< "$out" || fail "says: $out"
+[ $failures = "$before" ] && pass
+
+case="replay: a pull request's own merge commit replays (no conflict in it)"
+before=$failures
+repo merged; git branch upstream; printf 'one
+' > FORK.md; commit "fork"
+git checkout -q -b pr; printf 'two
+' > other.kt; commit "pr"
+git checkout -q -; git merge -q --no-ff -m "Merge pull request #1" pr
+expect_replay pass
+[ $failures = "$before" ] && pass
+
+case="replay: a conflict resolved in a merge commit stops the release's rebase"
+before=$failures
+repo conflict; git branch upstream; printf 'one
+' > FORK.md; commit "fork"
+git checkout -q -b track; printf 'one, from the track
+' > FORK.md; commit "track"
+git checkout -q -; printf 'one, from the integration branch
+' > FORK.md; commit "integration"
+git merge -q track > /dev/null 2>&1; printf 'one, from both
+' > FORK.md; git add FORK.md; git commit -qm "merge track"
+expect_replay fail
+grep -q "::error::.*would stop at [0-9a-f]* (track), conflict in FORK.md" <<< "$out" || fail "says: $out"
 [ $failures = "$before" ] && pass
 
 echo

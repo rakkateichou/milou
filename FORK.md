@@ -33,6 +33,9 @@ Obtainium on the device follows these releases.
     which has its own database.
   - Pull request runs aren't rebased onto upstream: once upstream has moved, a pull request's APK lacks the upstream
     changes the release has, until the next release.
+  - They do check that the release's rebase would go through after the merge (`.github/milou-r/replay.sh`). That
+    rebase drops merge commits, so a conflict resolved in a merge commit stops it: rebase a branch onto `milou-r`'s
+    tip and resolve conflicts in the commits themselves. Locally: `bash .github/milou-r/replay.sh upstream/master`.
 - Each run also checks the Room schemas: `app/schemas` must be what is committed after the build (an entity changed
   without a new version, or a new version's schema wasn't committed, fails the run), and a schema the latest release
   has must not have changed. The checks are in `.github/milou-r/`, with their tests (`bash .github/milou-r/test.sh`).

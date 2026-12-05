@@ -4,7 +4,8 @@ name: Milou r
 # published as a GitHub release, which Obtainium installs. See FORK.md.
 #   schedule, manual run, push to milou-r: release when upstream or milou-r changed since the last release
 #   pull request to milou-r: unit tests + a signed APK as a workflow artifact (no rebase, no release), numbered
-#     like the latest release so it installs over it; none when the pull request changes the database version
+#     like the latest release so it installs over it; none when the pull request changes the database version. It
+#     also checks that the release's rebase would go through after the merge (.github/milou-r/replay.sh).
 # The rebase only happens inside the run: the branch itself is never rewritten.
 
 on:
@@ -101,6 +102,15 @@ jobs:
       - name: Test the CI scripts
         if: github.event_name == 'pull_request' || steps.plan.outputs.release == 'true'
         run: bash .github/milou-r/test.sh
+
+      # The release run's rebase drops merge commits, so a conflict that only a merge commit resolved stops it. A pull
+      # request run builds its branch as it is: this replays it as the release after the merge would.
+      - name: Check that the fork's commits replay onto upstream
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          git fetch --no-tags "https://github.com/$UPSTREAM.git" "+refs/heads/$UPSTREAM_BRANCH:refs/remotes/upstream/base"
+          bash .github/milou-r/replay.sh upstream/base
 
       - name: Set up Java 21
         if: github.event_name == 'pull_request' || steps.plan.outputs.release == 'true'
