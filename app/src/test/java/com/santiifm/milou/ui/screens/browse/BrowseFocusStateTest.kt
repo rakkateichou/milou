@@ -88,11 +88,13 @@ class BrowseFocusStateTest {
     private val all = FilterSpec()
     private var state by mutableStateOf(BrowseUiState(spec = all, rows = rows(1, 2, 3), rowsSpec = all, loading = false))
     private val fieldFocus = FocusRequester()
+    private val chipFocus = FocusRequester()
     private var scrolls = 0
     private lateinit var focus: BrowseFocusState
     private lateinit var inputModes: InputModeManager
 
     private val field get() = rule.onNodeWithTag("browse_search")
+    private val chip get() = rule.onNodeWithTag("chip")
     private fun card(id: Long) = rule.onNodeWithTag("card$id")
 
     private fun row(id: Long) = BrowseRow(
@@ -137,7 +139,7 @@ class BrowseFocusStateTest {
                 onFocusChange = { f.onSearchFocus(it, state.spec) },
                 focusRequester = fieldFocus,
             )
-            Button(onClick = {}, modifier = Modifier.testTag("chip")) { Text("All") }
+            Button(onClick = {}, modifier = Modifier.focusRequester(chipFocus).testTag("chip")) { Text("All") }
             state.rows.forEach { row -> key(row.file.id) { Card(f, row, isFirst = row === state.rows.first()) } }
         }
     }
@@ -169,6 +171,13 @@ class BrowseFocusStateTest {
             inputModes.requestInputMode(InputMode.Keyboard)
         }
         rule.waitForIdle()
+    }
+
+    /** X, as BrowseScreen takes it: the filter panel opens and its first chip (here the chip) takes the focus. */
+    private fun pressX() {
+        rule.runOnIdle { focus.focusLeavingCards() }
+        rule.runOnIdle { chipFocus.requestFocus() }
+        chip.assertIsFocused()
     }
 
     /** The Odin's B, in the field. */
@@ -257,6 +266,48 @@ class BrowseFocusStateTest {
         state = state.copy(spec = all, rows = rows(9), rowsSpec = all) // A on a chip brings results back
         rule.waitForIdle()
         rule.onNodeWithTag("chip").assertIsFocused()
+    }
+
+    @Test
+    fun `X after B while the results load, the filter panel keeps the focus when they come in`() {
+        show()
+        focusCard(2)
+        pressY()
+        field.performTextInput("mario")
+        pressB()
+        pressX()
+
+        resultsIn(7, 8)
+        chip.assertIsFocused()
+    }
+
+    @Test
+    fun `Y again after B while the results load, they don't take the field's focus when they come in`() {
+        show()
+        focusCard(2)
+        pressY()
+        field.performTextInput("mario")
+        pressB()
+        pressY() // to type on
+        field.performTextInput(" kart")
+
+        resultsIn(7, 8)
+        field.assertIsFocused()
+    }
+
+    @Test
+    fun `Y before R1's new console has loaded, its results don't take the field's focus`() {
+        show()
+        focusCard(2)
+        rule.runOnIdle {
+            focus.resultsChangedByButton(filtersOpen = false)
+            state = state.copy(spec = state.spec.copy(consoleIds = setOf("gba")))
+        }
+        pressY()
+        field.performTextInput("m")
+
+        resultsIn(7, 8)
+        field.assertIsFocused()
     }
 
     @Test

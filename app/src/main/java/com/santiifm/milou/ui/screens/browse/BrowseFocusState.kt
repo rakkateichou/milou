@@ -63,11 +63,13 @@ internal class BrowseFocusState(
 
     /**
      * The user is taking the focus somewhere (Y to the search field, X to the filter panel). No card may pull it
-     * back from there: not a first card showing up while typing, not the game come back to from its page (it is
-     * still waiting when that page was left in touch mode). B out of the search field goes to that game instead.
+     * back from there: not a first card showing up while typing, not the first of results still on their way
+     * after L1/R1/Select or B, not the game come back to from its page (it is still waiting when that page was left
+     * in touch mode). B out of the search field goes to that game instead.
      */
     fun focusLeavingCards() {
         cards.clearRestore()
+        focusFirstPending = false
         BrowseFocus.cancel()?.let(cards::cameBackFrom)
     }
 
