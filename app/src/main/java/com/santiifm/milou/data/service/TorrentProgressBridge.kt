@@ -20,7 +20,7 @@ import javax.inject.Singleton
 
 /**
  * Bridges libtorrent4j alert callbacks into [DownloadProgressTracker] updates.
- * Registered as an alert listener on the session in [DownloadForegroundService].
+ * Registered as an alert listener on the session in [TorrentSessionKeeper].
  */
 @Singleton
 class TorrentProgressBridge @Inject constructor(

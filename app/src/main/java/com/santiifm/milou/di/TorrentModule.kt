@@ -35,8 +35,10 @@ object TorrentModule {
     @Provides
     @Singleton
     fun provideTorrentHandleRegistry(
-        @dagger.hilt.android.qualifiers.ApplicationContext context: android.content.Context
-    ): TorrentHandleRegistry = TorrentHandleRegistry(context)
+        @dagger.hilt.android.qualifiers.ApplicationContext context: android.content.Context,
+        // Milou r: a Provider, as the keeper in turn drives the registry's session.
+        sessionKeeper: javax.inject.Provider<com.santiifm.milou.data.service.TorrentSessionKeeper>
+    ): TorrentHandleRegistry = TorrentHandleRegistry(context, sessionKeeper)
 
     @Provides
     @Singleton
@@ -50,7 +52,7 @@ object TorrentModule {
 
     /**
      * Progress bridge needs an explicit @Provides because it is also registered
-     * as an AlertListener on the session in DownloadForegroundService — the
+     * as an AlertListener on the session in TorrentSessionKeeper — the
      * injected instance and the listener must be the same object.
      */
     @Provides

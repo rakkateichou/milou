@@ -337,7 +337,8 @@ class SourcesViewModel @Inject constructor(
      * Releases the handle for a torrent source URL (magnet or .torrent file path)
      * and deletes the copied .torrent file from internal storage if present.
      */
-    private suspend fun releaseTorrentSource(url: String) {
+    // Milou r: on IO, as releaseHandle removes the torrent from the session (a JNI call).
+    private suspend fun releaseTorrentSource(url: String): Unit = withContext(Dispatchers.IO) {
         when {
             url.startsWith("magnet:") -> torrentHandleRegistry.releaseHandle(url)
             url.endsWith(".torrent") -> {

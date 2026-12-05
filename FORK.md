@@ -65,6 +65,11 @@ applied by one line at the end of `app/build.gradle.kts`.
   can be mapped to another folder in the settings.
 - The library is scanned at start and after installs, so games you already have show as "In library".
 - The download queue is kept in the database: queued and interrupted downloads resume after a restart.
+- Torrents: libtorrent's session lives as long as the app (`data/service/TorrentSessionKeeper.kt`). It starts on a
+  background thread the first time a torrent needs it, and 10 s after the last download it is paused, not stopped
+  (stopping it froze the screen for at least 0.75 s each time the last download ended). The metadata of the last few
+  torrents downloaded from is remembered, so the next file from one of them starts without fetching it from peers
+  again.
 - Box art comes from [libretro-thumbnails](https://github.com/libretro-thumbnails) (no account or key), matched
   against each system's repo index, cached on the device. BIOS and firmware entries keep the plain console tile
   (libretro gives every SNES enhancement chip the same placeholder box).

@@ -9,15 +9,13 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.santiifm.milou.MilouApplication
 import com.santiifm.milou.R
-import dagger.hilt.android.AndroidEntryPoint
-import javax.inject.Inject
 
-@AndroidEntryPoint
+// Milou r: the service only keeps the CPU awake and shows the notification while downloads run. It used to start the
+// torrent session in onCreate and, in onDestroy, cancel every download and stop the session, on the main thread: at
+// least 750 ms frozen each time the last download ended, every torrent's metadata lost, and a download started just
+// before the service went could be cancelled. TorrentSessionKeeper owns the session now, and nothing here touches the
+// downloads.
 class DownloadForegroundService : Service() {
-
-    @Inject lateinit var downloadService: DownloadService
-    @Inject lateinit var torrentHandleRegistry: TorrentHandleRegistry
-    @Inject lateinit var torrentProgressBridge: TorrentProgressBridge
 
     private var wakeLock: PowerManager.WakeLock? = null
 
@@ -29,8 +27,6 @@ class DownloadForegroundService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        torrentHandleRegistry.start()
-        torrentHandleRegistry.session().addListener(torrentProgressBridge)
 
         // Keep the CPU awake so downloads continue when the screen is off.
         // Released in onDestroy when all downloads have finished.
@@ -41,9 +37,6 @@ class DownloadForegroundService : Service() {
     }
 
     override fun onDestroy() {
-        downloadService.cancelAllDownloads()
-        torrentHandleRegistry.session().removeListener(torrentProgressBridge)
-        torrentHandleRegistry.stop()
         wakeLock?.release()
         wakeLock = null
         super.onDestroy()

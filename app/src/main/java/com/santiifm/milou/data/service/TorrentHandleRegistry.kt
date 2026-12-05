@@ -2,6 +2,7 @@ package com.santiifm.milou.data.service
 
 import android.content.Context
 import android.util.Log
+import com.santiifm.milou.core.torrent.TorrentMetadataMemory
 import com.santiifm.milou.util.FileParsingUtils
 import com.santiifm.milou.util.TorrentConstants
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -17,14 +18,20 @@ import org.libtorrent4j.TorrentInfo
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
+import javax.inject.Provider
 import javax.inject.Singleton
 
 @Singleton
 class TorrentHandleRegistry @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    // Milou r: starts the session (off the main thread) and holds it awake while a fetch runs.
+    private val sessionKeeper: Provider<TorrentSessionKeeper>
 ) {
 
-    private val session = SessionManager()
+    // Milou r: made on first use, on the keeper's thread. Making it loads libtorrent's native library, and the
+    // registry itself is made on the main thread (the screens' view models get it through DownloadService).
+    private val session by lazy { SessionManager() }
+    private val metadataMemory = TorrentMetadataMemory<TorrentInfo>()
     private val handles = ConcurrentHashMap<String, TorrentHandle>()
     private val fetchMutexes = ConcurrentHashMap<String, Mutex>()
 
@@ -55,16 +62,15 @@ class TorrentHandleRegistry @Inject constructor(
 
     val isRunning: Boolean get() = session.isRunning
 
-    suspend fun getOrFetch(uri: String): TorrentHandle = withContext(Dispatchers.IO) {
-        if (!session.isRunning) {
-            start()
-        }
+    // Milou r: the keeper starts the session if this is its first use, and keeps it awake while this runs.
+    suspend fun getOrFetch(uri: String): TorrentHandle = sessionKeeper.get().awake { getOrFetchAwake(uri) }
+
+    private suspend fun getOrFetchAwake(uri: String): TorrentHandle = withContext(Dispatchers.IO) {
         val optimizedUri = if (uri.startsWith("magnet:")) FileParsingUtils.optimizeMagnetUri(uri) else uri
         handles[optimizedUri]?.takeIf { it.isValid }?.let { return@withContext it }
         val mutex = fetchMutexes.getOrPut(optimizedUri) { Mutex() }
         mutex.withLock {
             handles[optimizedUri]?.takeIf { it.isValid }?.let { return@withLock it }
-            Log.d(TAG, "Fetching metadata for $optimizedUri")
             val handle = fetchMetadata(optimizedUri)
             handles[optimizedUri] = handle
             handleCount = handles.size
@@ -87,6 +93,15 @@ class TorrentHandleRegistry @Inject constructor(
         val optimizedMagnet = if (magnet.startsWith("magnet:")) FileParsingUtils.optimizeMagnetUri(magnet) else magnet
         handles.remove(optimizedMagnet)?.let { handle ->
             if (handle.isValid) {
+                // Milou r: a copy of the metadata (the handle's own goes with the torrent), for the next download.
+                if (optimizedMagnet.startsWith("magnet:")) try {
+                    val info = handle.torrentFile()?.swig()
+                    if (info != null) {
+                        metadataMemory.remember(optimizedMagnet, TorrentInfo(org.libtorrent4j.swig.torrent_info(info)))
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not keep the metadata: ${e.message}")
+                }
                 try {
                     // Milou r: also drop the torrent's part file (.<infohash>.parts): it holds the pieces shared
                     // with neighbouring files, a few MB per download, and nothing else ever deletes it.
@@ -106,8 +121,15 @@ class TorrentHandleRegistry @Inject constructor(
     private suspend fun fetchMetadata(uri: String): TorrentHandle =
         withContext(Dispatchers.IO) {
             val params = if (uri.startsWith("magnet:")) {
-                org.libtorrent4j.AddTorrentParams.parseMagnetUri(uri)
+                org.libtorrent4j.AddTorrentParams.parseMagnetUri(uri).also { p ->
+                    // Milou r: with the metadata of an earlier download, the torrent is added complete.
+                    val remembered = metadataMemory.recall(uri)
+                    if (remembered != null) p.torrentInfo = remembered
+                    Log.d(TAG, if (remembered != null) "Adding $uri with its remembered metadata"
+                        else "Fetching metadata for $uri")
+                }
             } else {
+                Log.d(TAG, "Fetching metadata for $uri")
                 val torrentFile = File(uri)
                 val ti = org.libtorrent4j.TorrentInfo(torrentFile)
                 val p = org.libtorrent4j.AddTorrentParams()

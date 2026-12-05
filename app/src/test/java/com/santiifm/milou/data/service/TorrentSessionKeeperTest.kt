@@ -1,0 +1,251 @@
+package com.santiifm.milou.data.service
+
+import com.santiifm.milou.data.model.DownloadItemModel
+import com.santiifm.milou.data.model.DownloadStatus
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import org.libtorrent4j.AlertListener
+import org.libtorrent4j.alerts.Alert
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/**
+ * The torrent session used to be started in DownloadForegroundService.onCreate and stopped in its onDestroy, on the
+ * main thread, every time the last download ended (SessionManager.stop() sleeps 750 ms, then waits for the native
+ * shutdown), and the stop dropped every handle. [TorrentSessionKeeper] starts it on its own thread and pauses it when
+ * nothing needs it.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class TorrentSessionKeeperTest {
+
+    /**
+     * Records what the keeper asks of the session and on which thread. [handles] stands for the registry's handle
+     * cache: [stop] drops it, as TorrentHandleRegistry.stop() does.
+     */
+    private class FakeSession : SessionControl {
+        val calls = CopyOnWriteArrayList<String>()
+        val threads = CopyOnWriteArrayList<Thread>()
+        val handles = mutableSetOf<String>()
+        var paused = false
+        var startFailures = 0
+        val pausedOnce = CountDownLatch(1)
+
+        private fun record(call: String) {
+            calls += call
+            threads += Thread.currentThread()
+        }
+
+        override fun start() {
+            record("start")
+            if (startFailures > 0) {
+                startFailures--
+                throw IllegalStateException("no network")
+            }
+        }
+
+        override fun stop() {
+            record("stop")
+            handles.clear()
+        }
+
+        override fun pause() {
+            record("pause")
+            paused = true
+            pausedOnce.countDown()
+        }
+
+        override fun resume() {
+            record("resume")
+            paused = false
+        }
+
+        override fun addListener(listener: AlertListener) = record("listen")
+    }
+
+    private val progressBridge = object : AlertListener {
+        override fun types(): IntArray? = null
+        override fun alert(alert: Alert<*>) = Unit
+    }
+
+    private val idle = TorrentSessionKeeper.IDLE_DELAY_MS
+
+    private fun TestScope.keeperOf(session: FakeSession, downloads: Flow<Boolean> = MutableStateFlow(false)) =
+        TorrentSessionKeeper(session, progressBridge, downloads, backgroundScope, log = {})
+
+    @Test
+    fun `the session is started and paused on the keeper's thread, never the caller's`() {
+        val executor = Executors.newSingleThreadExecutor { Thread(it, "keeper") }
+        val scope = CoroutineScope(SupervisorJob() + executor.asCoroutineDispatcher())
+        try {
+            val session = FakeSession()
+            val keeper = TorrentSessionKeeper(session, progressBridge, MutableStateFlow(false), scope, 1, log = {})
+            val caller = Thread.currentThread()
+            var fetchedOn: Thread? = null
+
+            runBlocking { keeper.awake { fetchedOn = Thread.currentThread() } }
+
+            assertTrue("paused once idle", session.pausedOnce.await(5, TimeUnit.SECONDS))
+            assertEquals(listOf("listen", "start", "pause"), session.calls)
+            assertTrue("no session call on the caller's thread", session.threads.none { it === caller })
+            assertTrue(session.threads.all { it.name == "keeper" })
+            // A metadata fetch can wait 20 s: it runs where it was called, not on the keeper's one thread.
+            assertSame(caller, fetchedOn)
+        } finally {
+            scope.cancel()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `when nothing needs the session it is paused, not stopped, and its handles stay`() = runTest {
+        val session = FakeSession()
+        val keeper = keeperOf(session)
+
+        keeper.awake { session.handles += MAGNET } // the fetch caches the torrent's handle
+        advanceTimeBy(idle - 1)
+        runCurrent()
+        assertEquals(listOf("listen", "start"), session.calls)
+
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(listOf("listen", "start", "pause"), session.calls)
+
+        advanceTimeBy(60 * 60_000L) // an hour with nothing to do
+        runCurrent()
+        assertEquals(listOf("listen", "start", "pause"), session.calls)
+        assertEquals(setOf(MAGNET), session.handles)
+    }
+
+    @Test
+    fun `the next fetch resumes the paused session first, without starting it or adding the listener again`() =
+        runTest {
+            val session = FakeSession()
+            val keeper = keeperOf(session)
+            keeper.awake { }
+            advanceTimeBy(idle)
+            runCurrent()
+            assertTrue(session.paused)
+
+            val pausedWhileFetching = keeper.awake { session.paused }
+
+            assertFalse("the metadata can't come in on a paused session", pausedWhileFetching)
+            assertEquals(listOf("listen", "start", "pause", "resume"), session.calls)
+        }
+
+    @Test
+    fun `a running download keeps the session awake, and it pauses once the downloads end`() = runTest {
+        val downloads = MutableStateFlow(false)
+        val session = FakeSession()
+        val keeper = keeperOf(session, downloads)
+
+        keeper.awake { } // the download's fetch starts the session
+        downloads.value = true
+        advanceTimeBy(10 * idle)
+        runCurrent()
+        assertEquals(listOf("listen", "start"), session.calls)
+
+        downloads.value = false
+        advanceTimeBy(idle)
+        runCurrent()
+        assertEquals(listOf("listen", "start", "pause"), session.calls)
+
+        downloads.value = true // the next download, its handle already there
+        runCurrent()
+        assertEquals(listOf("listen", "start", "pause", "resume"), session.calls)
+    }
+
+    @Test
+    fun `downloads alone don't start the session`() = runTest {
+        val session = FakeSession()
+        keeperOf(session, MutableStateFlow(true)) // an HTTP download
+
+        advanceTimeBy(10 * idle)
+        runCurrent()
+
+        assertEquals(emptyList<String>(), session.calls)
+    }
+
+    @Test
+    fun `a fetch within the idle delay puts the pause off`() = runTest {
+        val session = FakeSession()
+        val keeper = keeperOf(session)
+
+        keeper.awake { }
+        advanceTimeBy(idle / 2)
+        runCurrent()
+        keeper.awake { }
+        advanceTimeBy(idle - 1)
+        runCurrent()
+        assertEquals(listOf("listen", "start"), session.calls)
+
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(listOf("listen", "start", "pause"), session.calls)
+    }
+
+    @Test
+    fun `a session that can't start fails the fetch, and the next fetch starts it`() = runTest {
+        val session = FakeSession().apply { startFailures = 1 }
+        val keeper = keeperOf(session)
+
+        val error = runCatching { keeper.awake { fail("ran without a session") } }.exceptionOrNull()
+        assertEquals("no network", error?.message)
+
+        keeper.awake { }
+        advanceTimeBy(idle)
+        runCurrent()
+        assertEquals("tried again, then paused", listOf("listen", "start", "start", "pause"), session.calls)
+    }
+
+    @Test
+    fun `a fetch that is cancelled lets go of the session`() = runTest {
+        val session = FakeSession()
+        val keeper = keeperOf(session)
+
+        val fetch = launch { keeper.awake { awaitCancellation() } }
+        advanceTimeBy(10 * idle)
+        runCurrent()
+        assertEquals("held while the fetch runs", listOf("listen", "start"), session.calls)
+
+        fetch.cancel()
+        advanceTimeBy(idle)
+        runCurrent()
+        assertEquals(listOf("listen", "start", "pause"), session.calls)
+    }
+
+    @Test
+    fun `only downloads fetching bytes keep the session awake`() {
+        fun item(status: DownloadStatus) =
+            DownloadItemModel("Snakes", "Snakes (World) (Aftermarket).zip", 0f, 0f, 9_900, status = status)
+
+        assertTrue(anyDownloading(listOf(item(DownloadStatus.COMPLETED), item(DownloadStatus.DOWNLOADING))))
+        DownloadStatus.entries.filter { it != DownloadStatus.DOWNLOADING }.forEach {
+            assertFalse(it.name, anyDownloading(listOf(item(it))))
+        }
+        assertFalse(anyDownloading(emptyList()))
+    }
+
+    private companion object {
+        const val MAGNET = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"
+    }
+}

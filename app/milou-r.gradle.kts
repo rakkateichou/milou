@@ -40,4 +40,6 @@ tasks.matching { it.name == "mergeDebugAssets" }.configureEach { mustRunAfter("k
 
 dependencies {
     "testImplementation"("androidx.room:room-testing:2.8.4")
+    // Virtual time for the torrent session keeper's idle delay (the version of kotlinx-coroutines-core the app uses).
+    "testImplementation"("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
 }
