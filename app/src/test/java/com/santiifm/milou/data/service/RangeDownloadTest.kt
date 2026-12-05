@@ -14,6 +14,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.net.InetAddress
@@ -163,6 +164,36 @@ class RangeDownloadTest {
         assertTrue(error.toString(), error is CancellationException)
         assertEquals(1, server.requests.size)
         assertEquals(30_000L, part.length())
+    }
+
+    // --- the read loop (DownloadService.streamWithProgress) ---
+
+    @Test
+    fun `a stop mid-stream ends the read loop with a cancellation, never a normal return`() = runTest {
+        val output = ByteArrayOutputStream()
+        var chunks = 0
+        var completed = false
+
+        val error = runCatching {
+            copyUntilStopped(body.inputStream(), output, ByteArray(10_000), isStopped = { chunks >= 3 }) { chunks++ }
+            // As the caller goes on after a normal return: install, or mark the file COMPLETED and unzip it.
+            completed = true
+        }.exceptionOrNull()
+
+        assertTrue(error.toString(), error is CancellationException)
+        assertFalse("the half file is never taken for the whole", completed)
+        assertArrayEquals("nothing after the Stop is written", body.copyOf(30_000), output.toByteArray())
+    }
+
+    @Test
+    fun `a download that isn't stopped is copied to its end`() = runTest {
+        val output = ByteArrayOutputStream()
+        val chunks = mutableListOf<Int>()
+
+        copyUntilStopped(body.inputStream(), output, ByteArray(30_000), isStopped = { false }) { chunks += it }
+
+        assertArrayEquals(body, output.toByteArray())
+        assertEquals(listOf(30_000, 30_000, 30_000, 10_000), chunks)
     }
 
     // --- checks ---

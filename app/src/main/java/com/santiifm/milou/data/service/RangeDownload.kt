@@ -244,6 +244,28 @@ class RangeDownload(
 }
 
 /**
+ * Milou r: the read loop of an HTTP download. Copies [input] to [output] through [buffer] and runs [onChunk] after each
+ * chunk is written (progress, speed). After each read it asks [isStopped]; a stopped download ends with a
+ * [CancellationException], never a normal return. Upstream's loop returned, and its path into the download folder then
+ * marked the half file COMPLETED (and unzipped it); a resumed download would have checked a half part.
+ */
+suspend fun copyUntilStopped(
+    input: InputStream,
+    output: OutputStream,
+    buffer: ByteArray,
+    isStopped: suspend () -> Boolean,
+    onChunk: suspend (bytesRead: Int) -> Unit,
+) {
+    while (true) {
+        val read = input.read(buffer)
+        if (read == -1) return
+        if (isStopped()) throw CancellationException("Stopped")
+        output.write(buffer, 0, read)
+        onChunk(read)
+    }
+}
+
+/**
  * Milou r: where unfinished HTTP downloads wait, `http_data/<link key>/<file name>`. One folder per link, so a part is
  * only ever continued from the link it came from: two consoles' files of one name, or a link that changed, don't
  * share it. A part stays while its download is in the list (a stopped or failed one too, for Retry) and goes when it

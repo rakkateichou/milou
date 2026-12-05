@@ -387,16 +387,9 @@ class DownloadService @Inject constructor(
         var lastDownloaded = 0L
         var lastSpeedCheckTime = startTime
 
-        while (true) {
-            val bytesRead = input.read(buffer)
-            if (bytesRead == -1) break
-            if (queue.isStopped()) {
-                updateStatus(file, DownloadStatus.STOPPED)
-                // Milou r: not a normal return, or the half file would be taken for the whole one.
-                throw kotlinx.coroutines.CancellationException("Stopped")
-            }
-
-            output.write(buffer, 0, bytesRead)
+        // Milou r: a stopped download ends in an exception (the queue marks it STOPPED), not a normal return, or the
+        // half file would be taken for the whole one.
+        copyUntilStopped(input, output, buffer, isStopped = { queue.isStopped() }) { bytesRead ->
             downloaded += bytesRead
             bytesSinceCheck += bytesRead
 
