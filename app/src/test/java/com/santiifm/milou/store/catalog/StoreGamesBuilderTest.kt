@@ -178,7 +178,7 @@ class StoreGamesBuilderTest {
         assertEquals(
             "the achievements shelf has Adventure Island, not Aerostar",
             listOf("adventure island"),
-            db.storeGamesDao().achievementsShelf(GB, 20).map { it.game.titleKey },
+            db.storeGamesDao().achievementShelves(20).filter { it.consoleId == GB }.map { it.titleKey },
         )
     }
 
@@ -271,7 +271,7 @@ class StoreGamesBuilderTest {
     private fun console(id: String, name: String) = ConsoleEntity(id, name, id.substringBefore('_'), "[]")
 
     private fun game(consoleId: String, titleKey: String): StoreGameEntity? = runBlocking {
-        db.storeGamesDao().games(consoleId, listOf(titleKey)).firstOrNull()?.game
+        db.storeGamesDao().games(listOf(consoleId), listOf(titleKey)).firstOrNull()?.game
     }
 
     private fun titleKeys(consoleId: String): List<String> = runBlocking {

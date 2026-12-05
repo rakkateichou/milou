@@ -82,6 +82,16 @@ class GameCatalogTest {
     }
 
     @Test
+    fun `games of several consoles come back as asked, not another console's game of the same title`() = runBlocking {
+        // One query looks up every console asked for with every title asked for: GBA's Alleyway is found too.
+        db.downloadableFileDao().insertAll(listOf(entity(GBA, "Alleyway (World).zip", 20_000)))
+        StoreGamesBuilder(db.storeGamesDao()).rebuildStale()
+
+        val keys = listOf(GameKey(GBA, "snakes"), GameKey(PSX, "missing"), GameKey(GB, "alleyway"), GameKey(GBA, "snakes"))
+        assertEquals(listOf(GameKey(GBA, "snakes"), GameKey(GB, "alleyway")), catalog.games(keys).map { it.key })
+    }
+
+    @Test
     fun `a game is owned through any of its files, its game folder or its playlist`() = runBlocking {
         assertFalse(catalog.game(GameKey(PSX, "final fantasy vii"))!!.owned)
 

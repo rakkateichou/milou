@@ -56,10 +56,12 @@ class GameCatalog @Inject constructor(
     suspend fun shelves(featured: List<GameKey> = emptyList(), perShelf: Int = SHELF_SIZE): List<Shelf> = io {
         val start = SystemClock.elapsedRealtime()
         val consoles = consoles()
+        val shelfGames = dao.consoleShelves(perShelf).groupBy { it.game.consoleId }
         val consoleShelves = consoles.map { c ->
-            Shelf(ShelfKind.CONSOLE, c.name, c.id, dao.consoleShelf(c.id, perShelf).map { it.toGame() })
+            Shelf(ShelfKind.CONSOLE, c.name, c.id, shelfGames[c.id].orEmpty().map { it.toGame() })
         }
-        val achievements = interleave(consoles.map { c -> dao.achievementsShelf(c.id, perShelf).map { it.toGame() } }, perShelf)
+        val achievementKeys = dao.achievementShelves(perShelf).groupBy { it.consoleId }
+        val achievements = games(interleave(consoles.map { c -> achievementKeys[c.id].orEmpty() }, perShelf))
         val libraryGames = library()
         val libraryFiles = libraryFiles()
         val shelves = buildList {
@@ -84,16 +86,20 @@ class GameCatalog @Inject constructor(
 
     suspend fun game(key: GameKey): Game? = games(listOf(key)).firstOrNull()
 
-    /** The games of [keys], in that order; keys the catalog doesn't have are left out. */
+    /** The games of [keys], in that order; keys the catalog doesn't have are left out. One query for most lists. */
     suspend fun games(keys: List<GameKey>): List<Game> = io {
         if (keys.isEmpty()) return@io emptyList()
+        val wanted = keys.distinct()
+        val consoleIds = wanted.map { it.consoleId }.distinct()
         val found = HashMap<GameKey, Game>()
-        for ((consoleId, ofConsole) in keys.groupBy { it.consoleId }) {
-            ofConsole.map { it.titleKey }.distinct().chunked(MAX_ARGS).forEach { titleKeys ->
-                dao.games(consoleId, titleKeys).forEach { row -> row.toGame().let { found[it.key] = it } }
+        val wantedSet = wanted.toHashSet()
+        wanted.map { it.titleKey }.distinct().chunked(MAX_ARGS - consoleIds.size).forEach { titleKeys ->
+            for (row in dao.games(consoleIds, titleKeys)) {
+                val key = GameKey(row.game.consoleId, row.game.titleKey)
+                if (key in wantedSet) found[key] = row.toGame()
             }
         }
-        keys.distinct().mapNotNull { found[it] }
+        wanted.mapNotNull { found[it] }
     }
 
     /**

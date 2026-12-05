@@ -58,21 +58,48 @@ class CatalogQueryPlanTest {
     }
 
     @Test
-    fun `a console's shelves are read in shelf order from an index, not sorted`() {
+    fun `every console's shelves are read in shelf order from an index, in one query each`() {
         for ((sql, index) in listOf(
-            StoreGamesDao.CONSOLE_SHELF to "SEARCH g USING INDEX index_store_games_consoleId_regionGroup_titleKey (consoleId=?)",
-            StoreGamesDao.ACHIEVEMENTS_SHELF to
-                "SEARCH g USING INDEX index_store_games_consoleId_hasAchievements_regionGroup_titleKey (consoleId=? AND hasAchievements=?)",
+            StoreGamesDao.CONSOLE_SHELVES to "index_store_games_consoleId_regionGroup_titleKey (consoleId=?)",
+            StoreGamesDao.ACHIEVEMENT_SHELVES to
+                "index_store_games_consoleId_hasAchievements_regionGroup_titleKey (consoleId=? AND hasAchievements=?)",
         )) {
-            val plan = plan(sql, GB, 20)
-            assertTrue("$sql: $plan", index in plan)
-            assertTrue("$sql: $plan", plan.none { it.startsWith("USE TEMP B-TREE") })
+            val plan = planTree(sql, 20)
+            val details = plan.map { it.detail }
+            assertTrue("$sql: $details", details.any { it.matches(Regex("SEARCH s USING (COVERING )?INDEX ${Regex.escape(index)}")) })
+            assertTrue("store_games is never read whole: $details", details.none { it.startsWith("SCAN g") || it.startsWith("SCAN s") })
+            // A console's games come from the index in shelf order: only the shelves' few rows are sorted, at the end.
+            assertTrue("no sort per console: $details", plan.none { it.detail.startsWith("USE TEMP B-TREE") && it.inSubquery })
         }
     }
 
+    @Test
+    fun `a list of games of several consoles is looked up by key`() {
+        val sql = StoreGamesDao.GAMES.replace(":consoleIds", "?, ?").replace(":titleKeys", "?, ?, ?")
+        val plan = plan(sql, GB, "sony_playstation", "wario land", "alleyway", "final fantasy vii")
+        assertTrue("$plan", "SEARCH g USING INDEX sqlite_autoindex_store_games_1 (consoleId=? AND titleKey=?)" in plan)
+        assertTrue("$plan", plan.none { it.startsWith("SCAN g") })
+    }
+
     /** The plan's lines, as SQLite 3.36+ words them ("SEARCH t", not "SEARCH TABLE t"). */
-    private fun plan(sql: String, vararg args: Any?): List<String> =
-        db.openHelper.readableDatabase.query(SimpleSQLiteQuery("EXPLAIN QUERY PLAN $sql", args)).use { c ->
-            buildList { while (c.moveToNext()) add(c.getString(3).replace(Regex("^(SEARCH|SCAN) TABLE "), "$1 ")) }
+    private fun plan(sql: String, vararg args: Any?): List<String> = planTree(sql, *args).map { it.detail }
+
+    private class Step(val detail: String, val inSubquery: Boolean)
+
+    /** The plan's lines, each with whether it is part of a subquery's plan. */
+    private fun planTree(sql: String, vararg args: Any?): List<Step> {
+        val rows = db.openHelper.readableDatabase.query(SimpleSQLiteQuery("EXPLAIN QUERY PLAN $sql", args)).use { c ->
+            buildList { while (c.moveToNext()) add(Triple(c.getInt(0), c.getInt(1), c.getString(3).replace(Regex("^(SEARCH|SCAN) TABLE "), "$1 "))) }
         }
+        val byId = rows.associateBy { it.first }
+        return rows.map { (_, parent, detail) ->
+            var p = byId[parent]
+            var inSubquery = false
+            while (p != null) {
+                if (p.third.contains("SUBQUERY")) inSubquery = true
+                p = byId[p.second]
+            }
+            Step(detail, inSubquery)
+        }
+    }
 }

@@ -7,6 +7,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 import com.santiifm.milou.data.local.dao.ConsoleCount
 import com.santiifm.milou.store.model.CatalogFile
+import com.santiifm.milou.store.model.GameKey
 
 /** Milou r: the store's games ([StoreGameEntity]): building them per console, and the store's queries over them. */
 @Dao
@@ -67,15 +68,20 @@ interface StoreGamesDao {
     @Query("SELECT g.*, $OWNED AS owned FROM store_games g WHERE g.consoleId = :consoleId ORDER BY g.titleKey LIMIT :limit OFFSET :offset")
     suspend fun consolePage(consoleId: String, offset: Int, limit: Int): List<StoreGameRow>
 
-    /** A console's shelf: games out in the preferred regions (USA, World) first, then by title. */
-    @Query(CONSOLE_SHELF)
-    suspend fun consoleShelf(consoleId: String, limit: Int): List<StoreGameRow>
+    /** Every console's shelf, up to [limit] games each: by console, then in shelf order ([CONSOLE_SHELVES]). */
+    @Query(CONSOLE_SHELVES)
+    suspend fun consoleShelves(limit: Int): List<StoreGameRow>
 
-    @Query(ACHIEVEMENTS_SHELF)
-    suspend fun achievementsShelf(consoleId: String, limit: Int): List<StoreGameRow>
+    /** Every console's achievements shelf, up to [limit] games each: by console, then in shelf order. */
+    @Query(ACHIEVEMENT_SHELVES)
+    suspend fun achievementShelves(limit: Int): List<GameKey>
 
-    @Query("SELECT g.*, $OWNED AS owned FROM store_games g WHERE g.consoleId = :consoleId AND g.titleKey IN (:titleKeys)")
-    suspend fun games(consoleId: String, titleKeys: List<String>): List<StoreGameRow>
+    /**
+     * The games of any of [consoleIds] whose title is any of [titleKeys]: every pair is looked up in the primary key,
+     * so asking for a few games of several consoles is one query. The caller keeps the pairs it wants.
+     */
+    @Query(GAMES)
+    suspend fun games(consoleIds: List<String>, titleKeys: List<String>): List<StoreGameRow>
 
     /** Every game the library has a file of, by console and title. */
     @Query(
@@ -138,10 +144,20 @@ interface StoreGamesDao {
          */
         const val SHELF_ORDER = "g.regionGroup, g.titleKey"
 
-        const val CONSOLE_SHELF =
-            "SELECT g.*, $OWNED AS owned FROM store_games g WHERE g.consoleId = :consoleId ORDER BY $SHELF_ORDER LIMIT :limit"
+        /**
+         * Every console's shelf in one query: for each console, its first `:limit` games in shelf order, read from the
+         * shelf index (the subquery stops there), then put in console and shelf order (a sort of those few hundred
+         * rows). On the device a query costs about as much again as its rows, and there are 16 consoles.
+         */
+        const val CONSOLE_SHELVES = "SELECT g.*, $OWNED AS owned FROM store_builds b CROSS JOIN store_games g ON g.rowid IN " +
+            "(SELECT s.rowid FROM store_games s WHERE s.consoleId = b.consoleId ORDER BY s.regionGroup, s.titleKey LIMIT :limit) " +
+            "ORDER BY g.consoleId, $SHELF_ORDER"
 
-        const val ACHIEVEMENTS_SHELF = "SELECT g.*, $OWNED AS owned FROM store_games g " +
-            "WHERE g.consoleId = :consoleId AND g.hasAchievements = 1 ORDER BY $SHELF_ORDER LIMIT :limit"
+        /** [CONSOLE_SHELVES] for the games with achievements, by key only: the store shows a few of them. */
+        const val ACHIEVEMENT_SHELVES = "SELECT g.consoleId, g.titleKey FROM store_builds b CROSS JOIN store_games g ON g.rowid IN " +
+            "(SELECT s.rowid FROM store_games s WHERE s.consoleId = b.consoleId AND s.hasAchievements = 1 " +
+            "ORDER BY s.regionGroup, s.titleKey LIMIT :limit) ORDER BY g.consoleId, $SHELF_ORDER"
+
+        const val GAMES = "SELECT g.*, $OWNED AS owned FROM store_games g WHERE g.consoleId IN (:consoleIds) AND g.titleKey IN (:titleKeys)"
     }
 }
