@@ -51,9 +51,10 @@ class RoomQueueStore(private val libraryDao: LibraryDao, private val browseDao: 
  *   then it is DOWNLOADING and its work runs. It used to show DOWNLOADING at 0 % the whole time it waited.
  * - At most [setLimit] run at once ([ResizableLimiter]); the setting can change while downloads wait.
  * - Downloads are told apart by [DownloadKey] (console, file name, source), not by file name.
- * - Two downloads of the same file name never run at once: twins install to the same place, and the torrent and HTTP
- *   caches (`torrent_data/<path in the torrent>`, `http_data/<file name>`) can give two consoles' files one path.
- *   The second waits in line; the downloads behind it don't wait for it.
+ * - Two downloads of the same file name never run at once: twins install to the same place, two consoles can share a
+ *   library folder, and the torrent cache (`torrent_data/<path in the torrent>`) can give two consoles' files one
+ *   path. (HTTP parts can't collide: each link has its own folder, `http_data/<link key>/`.) The second waits in line;
+ *   the downloads behind it don't wait for it.
  * - The saved queue is written in the order things happen (one writer), and a restored download keeps its place.
  * - An entry belongs to the download's latest run. A stopped run can go on for a while (an HTTP read blocks for up to
  *   a minute before it sees the Stop), and by then Retry or Download may have started the next run under the same
