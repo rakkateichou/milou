@@ -3,6 +3,7 @@ package com.santiifm.milou.data.service
 import android.util.Log
 import com.santiifm.milou.data.model.DownloadItemModel
 import com.santiifm.milou.data.model.DownloadStatus
+import com.santiifm.milou.data.repository.SettingsRepository
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
@@ -13,6 +14,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -40,6 +42,12 @@ interface SessionControl {
     fun pause()
     fun resume()
     fun addListener(listener: AlertListener)
+
+    /**
+     * Sets the session's download limit (libtorrent's `download_rate_limit`, shared by every torrent) to
+     * [bytesPerSecond], 0 for none. Only a started session takes it, and a stop forgets it.
+     */
+    fun setDownloadLimit(bytesPerSecond: Int)
 }
 
 /** Milou r: the session of [TorrentHandleRegistry], the one the app downloads with. */
@@ -49,6 +57,7 @@ class RegistrySession(private val registry: TorrentHandleRegistry) : SessionCont
     override fun pause() = registry.session().pause()
     override fun resume() = registry.session().resume()
     override fun addListener(listener: AlertListener) = registry.session().addListener(listener)
+    override fun setDownloadLimit(bytesPerSecond: Int) = registry.session().downloadRateLimit(bytesPerSecond)
 }
 
 /**
@@ -69,6 +78,9 @@ class RegistrySession(private val registry: TorrentHandleRegistry) : SessionCont
  *   is remembered ([TorrentHandleRegistry.stop]), so stopping loses little. The next fetch starts it again.
  * - [listener] (the progress bridge) is added once, before the session first starts; libtorrent4j keeps its
  *   listeners across a stop.
+ * - [downloadLimit] (the speed limit setting, in bytes per second) is given to the session each time it starts, and
+ *   again when it changes while the session is there. A torrent used to run at full speed whatever the setting
+ *   said: libtorrent's session started with no limit, and nothing ever gave it one.
  *
  * Every call into the session runs in [scope], whose dispatcher must run one task at a time, so the state below
  * needs no lock.
@@ -85,12 +97,17 @@ class TorrentSessionKeeper(
     private val idleDelayMs: Long = IDLE_DELAY_MS,
     private val log: (String) -> Unit = { Log.i(TAG, it) },
     private val stopDelayMs: Long = STOP_DELAY_MS,
+    downloadLimit: Flow<Int> = emptyFlow(),
 ) {
     @Inject constructor(
         registry: TorrentHandleRegistry,
         progressBridge: TorrentProgressBridge,
         progressTracker: DownloadProgressTracker,
-    ) : this(RegistrySession(registry), progressBridge, progressTracker.downloads.map(::anyDownloading))
+        settings: SettingsRepository,
+    ) : this(
+        RegistrySession(registry), progressBridge, progressTracker.downloads.map(::anyDownloading),
+        downloadLimit = settings.limitSpeed.map(SpeedLimit::torrentBytesPerSecond),
+    )
 
     /** The keeper's dispatcher (and name), without its job: [awake] hops onto it. */
     private val serial: CoroutineContext = scope.coroutineContext.minusKey(Job)
@@ -102,12 +119,20 @@ class TorrentSessionKeeper(
     private var paused = false
     private var pauseJob: Job? = null
     private var stopJob: Job? = null
+    /** The download limit to give the session, in bytes per second; null until the setting is read. */
+    private var limit: Int? = null
 
     init {
         scope.launch {
             downloadsActive.distinctUntilChanged().collect { active ->
                 downloading = active
                 settle()
+            }
+        }
+        scope.launch {
+            downloadLimit.distinctUntilChanged().collect { bytesPerSecond ->
+                limit = bytesPerSecond
+                if (started) applyLimit()
             }
         }
     }
@@ -143,6 +168,14 @@ class TorrentSessionKeeper(
         started = true
         paused = false
         log("Session started")
+        applyLimit() // a new session has no limit, also after the keeper's stop
+    }
+
+    private fun applyLimit() {
+        val bytesPerSecond = limit ?: return
+        if (succeeded("limit") { session.setDownloadLimit(bytesPerSecond) }) {
+            log(if (bytesPerSecond > 0) "Download limit ${bytesPerSecond / 1024} KB/s" else "No download limit")
+        }
     }
 
     /**

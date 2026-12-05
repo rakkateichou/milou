@@ -45,6 +45,9 @@ class TorrentSessionKeeperTest {
         var paused = false
         var startFailures = 0
         val pausedOnce = CountDownLatch(1)
+        /** The download limits given, each with whether the session was running to take it. */
+        val limits = CopyOnWriteArrayList<String>()
+        private var running = false
 
         private fun record(call: String) {
             calls += call
@@ -57,9 +60,13 @@ class TorrentSessionKeeperTest {
                 startFailures--
                 throw IllegalStateException("no network")
             }
+            running = true
         }
 
-        override fun stop() = record("stop")
+        override fun stop() {
+            record("stop")
+            running = false
+        }
 
         override fun pause() {
             record("pause")
@@ -73,6 +80,10 @@ class TorrentSessionKeeperTest {
         }
 
         override fun addListener(listener: AlertListener) = record("listen")
+
+        override fun setDownloadLimit(bytesPerSecond: Int) {
+            limits += if (running) "$bytesPerSecond" else "$bytesPerSecond, not running"
+        }
     }
 
     private val progressBridge = object : AlertListener {
@@ -83,8 +94,11 @@ class TorrentSessionKeeperTest {
     private val idle = TorrentSessionKeeper.IDLE_DELAY_MS
     private val longIdle = TorrentSessionKeeper.STOP_DELAY_MS
 
-    private fun TestScope.keeperOf(session: FakeSession, downloads: Flow<Boolean> = MutableStateFlow(false)) =
-        TorrentSessionKeeper(session, progressBridge, downloads, backgroundScope, log = {})
+    private fun TestScope.keeperOf(
+        session: FakeSession,
+        downloads: Flow<Boolean> = MutableStateFlow(false),
+        limit: Flow<Int> = MutableStateFlow(0),
+    ) = TorrentSessionKeeper(session, progressBridge, downloads, backgroundScope, log = {}, downloadLimit = limit)
 
     @Test
     fun `the session is started and paused on the keeper's thread, never the caller's`() {
@@ -272,6 +286,61 @@ class TorrentSessionKeeperTest {
         advanceTimeBy(idle)
         runCurrent()
         assertEquals(listOf("listen", "start", "pause"), session.calls)
+    }
+
+    @Test
+    fun `the session starts with the speed limit, and takes a new one while it runs or is paused`() = runTest {
+        val limit = MutableStateFlow(SpeedLimit.torrentBytesPerSecond(272f)) // the Thor check's 272 KB/s
+        val session = FakeSession()
+        val keeper = keeperOf(session, limit = limit)
+        runCurrent()
+        assertEquals("no session yet: nothing to give it to", emptyList<String>(), session.limits)
+
+        keeper.awake { }
+        assertEquals("given as it starts, before the fetch adds a torrent", listOf("278528"), session.limits)
+
+        limit.value = SpeedLimit.torrentBytesPerSecond(100f)
+        runCurrent()
+        assertEquals(listOf("278528", "102400"), session.limits)
+
+        advanceTimeBy(idle)
+        runCurrent()
+        assertTrue(session.paused)
+        limit.value = SpeedLimit.torrentBytesPerSecond(Float.POSITIVE_INFINITY) // the slider back at "unrestricted"
+        runCurrent()
+        assertEquals(listOf("278528", "102400", "0"), session.limits)
+    }
+
+    @Test
+    fun `a session started again after the stop gets the limit set meanwhile`() = runTest {
+        val limit = MutableStateFlow(SpeedLimit.torrentBytesPerSecond(272f))
+        val session = FakeSession()
+        val keeper = keeperOf(session, limit = limit)
+        runCurrent() // the setting is read
+        keeper.awake { }
+        advanceTimeBy(longIdle)
+        runCurrent()
+        assertEquals(listOf("listen", "start", "pause", "stop"), session.calls)
+
+        limit.value = SpeedLimit.torrentBytesPerSecond(500f)
+        runCurrent()
+        assertEquals("a stopped session isn't given one", listOf("278528"), session.limits)
+
+        keeper.awake { }
+        assertEquals("the new session starts unlimited in libtorrent; the keeper limits it", listOf("278528", "512000"), session.limits)
+    }
+
+    @Test
+    fun `a session that can't start is given no limit, and the next start gets it`() = runTest {
+        val session = FakeSession().apply { startFailures = 1 }
+        val keeper = keeperOf(session, limit = MutableStateFlow(1024))
+        runCurrent() // the setting is read
+
+        runCatching { keeper.awake { } }
+        assertEquals(emptyList<String>(), session.limits)
+
+        keeper.awake { }
+        assertEquals(listOf("1024"), session.limits)
     }
 
     @Test
