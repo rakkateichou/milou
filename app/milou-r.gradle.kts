@@ -6,6 +6,15 @@
 // their extensions are configured through withGroovyBuilder.
 
 extensions.getByName("android").withGroovyBuilder {
+    "buildFeatures" { setProperty("resValues", true) } // off by default since AGP 9
+    "buildTypes" {
+        "getByName"("debug") {
+            // The dev build installs next to the release (com.santiifm.milou), with its own data and launcher entry.
+            setProperty("applicationIdSuffix", ".dev")
+            // Takes the place of strings.xml's app_name in debug builds only.
+            "resValue"("string", "app_name", "Milou r dev")
+        }
+    }
     // MigrationTestHelper reads the exported schemas from the assets. Robolectric only sees the app's own assets (the
     // unit tests have none of their own), so the debug build carries the schemas; the release doesn't.
     "sourceSets" {

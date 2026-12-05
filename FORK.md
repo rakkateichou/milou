@@ -28,8 +28,11 @@ The keystore is also kept off GitHub; without it no update can be installed over
 Local release build: put the keystore and a `keystore.properties` (`storeFile`, `storePassword`, `keyAlias`,
 `keyPassword`) in the repository root (both are gitignored), then `./gradlew :app:assembleRelease`.
 
-The fork's own build settings (Room's schemas, the fork's dependencies) are in `app/milou-r.gradle.kts`, applied by
-one line at the end of `app/build.gradle.kts`.
+Debug builds are a separate app, "Milou r dev" (`com.santiifm.milou.dev`), that installs next to the release with its
+own data, permissions and folder grants.
+
+The fork's own build settings (the dev build, Room's schemas, the fork's dependencies) are in `app/milou-r.gradle.kts`,
+applied by one line at the end of `app/build.gradle.kts`.
 
 ## What the fork changes
 
