@@ -26,6 +26,8 @@ class VersionCheckerService @Inject constructor(
     }
     
     suspend fun checkForUpdates(context: Context) {
+        // Milou r: a debuggable build (the dev app) has no release number, so every release would look newer.
+        if (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) return
         try {
             val currentVersion = getCurrentVersion(context)
             val latestRelease = fetchLatestRelease()

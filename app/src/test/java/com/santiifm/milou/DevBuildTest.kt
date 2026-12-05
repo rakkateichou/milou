@@ -8,10 +8,12 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.io.File
 
 /**
  * The debug build is a separate app, "Milou r dev" (`com.santiifm.milou.dev`), that installs and runs next to the
- * owner's release (`com.santiifm.milou`) on the Thor. Unit tests run against the debug build's merged manifest.
+ * owner's release (`com.santiifm.milou`) on the Thor. Unit tests run against the debug build's merged manifest, from
+ * the module's directory.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -19,9 +21,13 @@ class DevBuildTest {
     private val context = RuntimeEnvironment.getApplication()
 
     @Test
-    fun `the debug build is the dev app`() {
+    fun `the debug build is the dev app, named after the app`() {
         assertEquals("com.santiifm.milou.dev", context.packageName)
-        assertEquals("Milou r dev", context.applicationInfo.loadLabel(context.packageManager).toString())
+        // "Milou r dev" today. The debug build's own app_name is the dev label, so the app's name is read from the
+        // source: renaming the app in strings.xml renames the dev app too.
+        val strings = File("src/main/res/values/strings.xml").readText()
+        val appName = Regex("""<string name="app_name">([^<]+)</string>""").find(strings)!!.groupValues[1]
+        assertEquals("$appName dev", context.applicationInfo.loadLabel(context.packageManager).toString())
     }
 
     @Test

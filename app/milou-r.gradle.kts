@@ -5,6 +5,13 @@
 // A script plugin doesn't see the Android or KSP plugin classes (they live in the build script's class loader), so
 // their extensions are configured through withGroovyBuilder.
 
+// The app's name, strings.xml's app_name: the dev build is called "<it> dev", so renaming the app renames both.
+val appName: String = providers.fileContents(layout.projectDirectory.file("src/main/res/values/strings.xml"))
+    .asText.get()
+    .let { Regex("""<string name="app_name">([^<]+)</string>""").find(it) }
+    ?.groupValues?.get(1)
+    ?: error("no app_name in src/main/res/values/strings.xml")
+
 extensions.getByName("android").withGroovyBuilder {
     "buildFeatures" { setProperty("resValues", true) } // off by default since AGP 9
     "buildTypes" {
@@ -12,7 +19,7 @@ extensions.getByName("android").withGroovyBuilder {
             // The dev build installs next to the release (com.santiifm.milou), with its own data and launcher entry.
             setProperty("applicationIdSuffix", ".dev")
             // Takes the place of strings.xml's app_name in debug builds only.
-            "resValue"("string", "app_name", "Milou r dev")
+            "resValue"("string", "app_name", "$appName dev")
         }
     }
     // MigrationTestHelper reads the exported schemas from the assets. Robolectric only sees the app's own assets (the
