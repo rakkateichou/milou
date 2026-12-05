@@ -9,27 +9,32 @@ import org.libtorrent4j.Priority
  * Milou r: a torrent download between [DownloadService], [TorrentDownloadService] and [TorrentProgressBridge].
  *
  * The bridge tracks the file from the run's start until the torrent lets go of it, and polls libtorrent for it every
- * second. It reports the torrent's own stage only: it moves an entry that is QUEUED or DOWNLOADING to DOWNLOADING,
- * COMPLETED (the file's bytes are all in) or FAILED (libtorrent's error), and leaves one the run or the queue took
- * further alone. Its poll used to write over anything: a failed or stopped torrent showed DOWNLOADING again a second
- * later, and a file being copied or unzipped into the library showed COMPLETED, so the foreground service could stop
- * under the copy.
+ * second. It reports the torrent's own stage only: it moves an entry that is DOWNLOADING to COMPLETED (the file's bytes
+ * are all in) or FAILED (libtorrent's error), and leaves one the run or the queue took further alone. Its poll used to
+ * write over anything: a failed or stopped torrent showed DOWNLOADING again a second later, and a file being copied or
+ * unzipped into the library showed COMPLETED, so the foreground service could stop under the copy.
+ *
+ * A QUEUED entry is never the stage of the run whose file is tracked: the queue moves a run's entry to DOWNLOADING
+ * before its work starts, and the work tracks the file. A tracked file under a QUEUED entry is an old run's, not yet let
+ * go of, and the entry a newer run's (Retry, Download again) waiting for its turn: the old file must not make it
+ * COMPLETED, or the foreground service, seeing nothing active, stops under the queued download.
  */
 object TorrentRun {
     /** What the bridge's [status] makes of an entry that shows [current]: [status], or null to leave it alone. */
     fun bridgeMove(current: DownloadStatus?, status: DownloadStatus): DownloadStatus? =
-        status.takeIf { it != current && (current == DownloadStatus.QUEUED || current == DownloadStatus.DOWNLOADING) }
+        status.takeIf { it != current && current == DownloadStatus.DOWNLOADING }
 
     /** The status the bridge's poll gives an entry that shows [current], its file [complete] or not; null: none. */
     fun polled(current: DownloadStatus?, complete: Boolean): DownloadStatus? =
         bridgeMove(current, if (complete) DownloadStatus.COMPLETED else DownloadStatus.DOWNLOADING)
 
     /**
-     * Whether the poll writes the file's progress and speed over an entry that shows [current]: up to COMPLETED. Not
-     * over an install's own progress (COPYING, UNZIPPING), nor over a stopped or failed download's.
+     * Whether the poll writes the file's progress and speed over an entry that shows [current]: DOWNLOADING or
+     * COMPLETED. Not over an install's own progress (COPYING, UNZIPPING), a stopped or failed download's, nor a newer
+     * run's waiting in line (QUEUED).
      */
     fun bridgeReports(current: DownloadStatus?): Boolean =
-        current == DownloadStatus.QUEUED || current == DownloadStatus.DOWNLOADING || current == DownloadStatus.COMPLETED
+        current == DownloadStatus.DOWNLOADING || current == DownloadStatus.COMPLETED
 
     /**
      * The file priorities of a torrent of [numFiles] files whose downloads track the files [tracked]: those DEFAULT,

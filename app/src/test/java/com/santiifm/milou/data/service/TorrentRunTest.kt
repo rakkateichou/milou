@@ -58,7 +58,6 @@ class TorrentRunTest {
     @Test
     fun `libtorrent's error fails only a download still at the torrent's stage`() {
         assertEquals(FAILED, TorrentRun.bridgeMove(DOWNLOADING, FAILED))
-        assertEquals(FAILED, TorrentRun.bridgeMove(QUEUED, FAILED))
         assertNull("a finished file waiting for its move", TorrentRun.bridgeMove(COMPLETED, FAILED))
         assertNull("a file being installed", TorrentRun.bridgeMove(COPYING, FAILED))
         assertNull(TorrentRun.bridgeMove(STOPPED, FAILED))
@@ -67,13 +66,23 @@ class TorrentRunTest {
 
     @Test
     fun `the poll follows the torrent's own stage`() {
-        assertEquals(DOWNLOADING, TorrentRun.polled(QUEUED, complete = false))
         assertNull("no write when nothing changes", TorrentRun.polled(DOWNLOADING, complete = false))
         assertEquals(COMPLETED, TorrentRun.polled(DOWNLOADING, complete = true))
-        assertEquals(COMPLETED, TorrentRun.polled(QUEUED, complete = true))
         assertNull("a done file isn't downloading again", TorrentRun.polled(COMPLETED, complete = false))
         assertNull("an entry taken off the list", TorrentRun.polled(null, complete = true))
-        for (shown in listOf(QUEUED, DOWNLOADING, COMPLETED)) assertTrue(shown.name, TorrentRun.bridgeReports(shown))
+        for (shown in listOf(DOWNLOADING, COMPLETED)) assertTrue(shown.name, TorrentRun.bridgeReports(shown))
+    }
+
+    @Test
+    fun `an old run's file leaves the entry of a newer run waiting in line alone`() {
+        // Stop during a library copy, then Retry: the new run waits (QUEUED) for the old job, still copying. Had the
+        // old file stayed tracked, its next poll made the queued entry COMPLETED at 100 %, and the old job's end then
+        // stopped the foreground service, seeing nothing active, under the queued download.
+        assertNull(TorrentRun.polled(QUEUED, complete = true))
+        assertNull(TorrentRun.polled(QUEUED, complete = false))
+        assertNull(TorrentRun.bridgeMove(QUEUED, COMPLETED))
+        assertNull(TorrentRun.bridgeMove(QUEUED, FAILED))
+        assertFalse("nor shows its progress", TorrentRun.bridgeReports(QUEUED))
     }
 
     @Test

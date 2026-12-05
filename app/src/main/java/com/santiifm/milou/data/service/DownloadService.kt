@@ -147,6 +147,8 @@ class DownloadService @Inject constructor(
     fun cancelDownload(key: DownloadKey) {
         val entity = queue.cancel(key) ?: return
         serviceScope.launch {
+            // Milou r: at once, though the stopped run lets go of the file itself (TorrentRun.lettingGo): a run stopped
+            // during a library copy goes on until the copy ends, and its file must not stay tracked meanwhile.
             if (entity.isTorrent) torrentDownloadService.cancelDownload(entity)
             // Milou r: after a torrent too. The queue drops it if Retry has started the download again meanwhile.
             updateStatus(entity, DownloadStatus.STOPPED)
