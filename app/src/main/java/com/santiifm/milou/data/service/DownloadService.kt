@@ -73,6 +73,10 @@ class DownloadService @Inject constructor(
         onEnded = { checkServiceLifecycle() },
     )
 
+    // Milou r: library-mode HTTP downloads continue where they stopped and are checked before they install.
+    private val httpPartials by lazy { HttpPartials(File(context.cacheDir, "http_data")) }
+    private val rangeDownload = RangeDownload(downloadHttpClient::createConnection)
+
     init {
         serviceScope.launch {
             settingsRepository.concurrentDownloads.collect { max -> queue.setLimit(max) }
@@ -88,15 +92,26 @@ class DownloadService @Inject constructor(
     /** Milou r: what a download does once its turn comes. */
     private fun workFor(file: DownloadableFileEntity) = DownloadQueue.Work {
         checkCacheSpace(file)
-        if (file.isTorrent) performTorrentDownload(file)
-        else performHttpDownload(file)
+        when {
+            file.isTorrent -> performTorrentDownload(file)
+            // Into the cache, resumed and checked, then into the library. Upstream's path into a folder restarts.
+            libraryLocator.libraryModeActive() -> performHttpDownloadToLibrary(file)
+            else -> performHttpDownload(file)
+        }
     }
 
     /** Milou r: restores the queue saved before the app was closed: resumes unfinished downloads, lists failed ones. */
     suspend fun restoreQueue() {
         queue.restore(::workFor)
+        // The cache files of HTTP downloads no longer in the list, and older versions' leftovers, go.
+        serviceScope.launch { httpPartials.prune(::listedHttpUrls) }
         if (downloadProgressTracker.hasActiveDownloads()) startForegroundService()
     }
+
+    private fun listedHttpUrls() = downloadProgressTracker.getDownloads()
+        .mapNotNull { queue.file(it.key) }
+        .filterNot { it.isTorrent }
+        .map { it.downloadUrl }
 
     private fun fail(file: DownloadableFileEntity, message: String?) = queue.fail(file, message)
 
@@ -105,7 +120,8 @@ class DownloadService @Inject constructor(
     /** Milou r: fail early, with a reason, rather than half way through a 4 GB download. */
     private fun checkCacheSpace(file: DownloadableFileEntity) {
         val archive = InstallPlanner.isArchive(file.leafName)
-        val needed = file.fileSize + (if (archive) file.fileSize else 0L) + (64L shl 20)
+        val have = if (file.isTorrent) 0L else httpPartials.of(file.downloadUrl, file.leafName).length()
+        val needed = HttpPartials.spaceNeeded(file.fileSize, archive, have)
         val free = context.cacheDir.usableSpace
         if (file.fileSize > 0 && needed > free) {
             throw IllegalStateException("Not enough space: needs about ${FileSizeFormat.format(needed)}, ${FileSizeFormat.format(free)} free")
@@ -148,6 +164,8 @@ class DownloadService @Inject constructor(
         val extracted = extractedFilesMap.remove(key) ?: emptyList()
         serviceScope.launch {
             if (entity?.isTorrent == true) torrentDownloadService.cancelDownload(entity)
+            // Milou r: an unfinished HTTP download's cache file goes with its entry.
+            if (entity?.isTorrent == false) httpPartials.delete(entity.downloadUrl)
             if (deleteFile && entity != null) {
                 // Milou r: library installs are removed by what was recorded at install time.
                 if (!libraryInstaller.uninstall(entity)) downloadFileManager.deleteFileByName(entity, true, extracted)
@@ -286,33 +304,31 @@ class DownloadService @Inject constructor(
         }
     }
 
-    /** Milou r: in library mode HTTP downloads go to the cache first, then into the library. */
+    /**
+     * Milou r: in library mode HTTP downloads go to the cache first, then into the library. The cache file continues
+     * where an earlier attempt, a Stop or a restart left it, and must be the catalog's file before it is installed
+     * ([RangeDownload]); it is deleted once installed (or the install failed), and kept for Retry otherwise.
+     */
     private suspend fun performHttpDownloadToLibrary(file: DownloadableFileEntity) {
         var speedLimit = settingsRepository.limitSpeed.first()
         val speedLimitJob = downloadSpeedController.createSpeedLimiter { speedLimit = it }
-        val target = File(context.cacheDir, "http_data/" + InstallPlanner.safeName(file.leafName))
-        target.parentFile?.mkdirs()
-        try {
-            val connection = downloadHttpClient.createConnection(file.downloadUrl)
-            val contentLength = connection.contentLengthLong
-            connection.inputStream.use { input ->
-                BufferedOutputStream(target.outputStream(), Constants.BUFFER_SIZE).use { out ->
-                    streamWithProgress(input, out, file, speedLimit, contentLength)
-                }
+        val part = try {
+            val expected = RangeDownload.Expected(file.fileSize) // the catalog has no hashes yet
+            rangeDownload.fetch(file.downloadUrl, httpPartials.of(file.downloadUrl, file.leafName), expected) { input, output, offset, total ->
+                streamWithProgress(input, output, file, speedLimit, total, offset)
             }
-            if (queue.isStopped()) return
-            installIntoLibrary(file, target)
         } finally {
             speedLimitJob.cancel()
-            target.delete()
+        }
+        if (queue.isStopped()) return
+        try {
+            installIntoLibrary(file, part)
+        } finally {
+            httpPartials.delete(file.downloadUrl)
         }
     }
 
     private suspend fun performHttpDownloadAttempt(file: DownloadableFileEntity) {
-        if (libraryLocator.libraryModeActive()) {
-            performHttpDownloadToLibrary(file)
-            return
-        }
         val downloadDirUri = downloadFileManager.getDownloadDirectoryUri(file)
         if (downloadDirUri == android.net.Uri.EMPTY)
             throw Exception("Download directory not configured or no longer accessible.")
@@ -358,7 +374,8 @@ class DownloadService @Inject constructor(
         output: OutputStream,
         file: DownloadableFileEntity,
         initialSpeedLimit: Float,
-        contentLength: Long
+        contentLength: Long,
+        offset: Long = 0L // Milou r: the bytes a resumed download already had
     ) {
         val buffer = ByteArray(Constants.BUFFER_SIZE)
         var downloaded = 0L
@@ -391,14 +408,14 @@ class DownloadService @Inject constructor(
             }
 
             val progress = if (contentLength > 0)
-                ArchiveExtractionUtils.calculateProgress(downloaded, contentLength) else 0f
+                ArchiveExtractionUtils.calculateProgress(offset + downloaded, contentLength) else 0f
 
             if (downloadProgressTracker.shouldUpdateProgress(progress, lastUpdateTime, now)) {
                 val elapsed = (now - lastUpdateTime) / 1000f
                 val speedMBs = downloadSpeedController.calculateSpeed(downloaded - lastDownloaded, elapsed)
                     .takeIf { it > 0 }
                     ?: downloadSpeedController.calculateSpeed(downloaded, (now - startTime) / 1000f)
-                downloadProgressTracker.updateDownloadProgress(DownloadKey.of(file), progress, speedMBs, downloaded)
+                downloadProgressTracker.updateDownloadProgress(DownloadKey.of(file), progress, speedMBs, offset + downloaded)
                 lastUpdateTime = now
                 lastDownloaded = downloaded
             }

@@ -8,7 +8,8 @@ import javax.inject.Singleton
 
 @Singleton
 class DownloadHttpClient @Inject constructor() {
-    fun createConnection(downloadUrl: String): HttpURLConnection {
+    // Milou r: [from] > 0 continues a download from that byte (RangeDownload): 206, 200 or 416 are answers too.
+    fun createConnection(downloadUrl: String, from: Long = 0L): HttpURLConnection {
         val url = URL(downloadUrl)
         val connection = url.openConnection() as HttpURLConnection
         
@@ -18,9 +19,10 @@ class DownloadHttpClient @Inject constructor() {
         connection.setRequestProperty("Connection", "Keep-Alive")
         connection.connectTimeout = Constants.CONNECTION_TIMEOUT_MS.toInt()
         connection.readTimeout = Constants.READ_TIMEOUT_MS.toInt()
+        if (from > 0) connection.setRequestProperty("Range", "bytes=$from-")
         
         val redirectResponseCode = connection.responseCode
-        if (redirectResponseCode != HttpURLConnection.HTTP_OK) {
+        if (redirectResponseCode != HttpURLConnection.HTTP_OK && !(from > 0 && RangeDownload.isRangeAnswer(redirectResponseCode))) {
             throw Exception("HTTP Error after redirect: $redirectResponseCode")
         }
         

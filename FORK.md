@@ -74,6 +74,13 @@ applied by one line at the end of `app/build.gradle.kts`.
   (stopping it froze the screen for at least 0.75 s each time the last download ended). The metadata of the last few
   torrents downloaded from is remembered, so the next file from one of them starts without fetching it from peers
   again.
+- HTTP downloads (in library mode) continue where they stopped (`data/service/RangeDownload.kt`): after a dropped
+  connection, Stop and Retry, or a restart, the server is asked for the rest (`Range`). Attempts that get further
+  don't count; three in a row that don't fail the download. A finished file must be the size the server said, the
+  catalog's size (to the byte, or as closely as a directory listing showed it) and, when the catalog has one, its
+  SHA-256; otherwise it is deleted and the download fails without retrying. Unfinished files wait in
+  `cache/http_data/<link>/` while their download is in the list, and go when it is installed or removed. With library
+  mode off, HTTP downloads go straight into the download folder and start again each time, as upstream's do.
 - Box art comes from [libretro-thumbnails](https://github.com/libretro-thumbnails) (no account or key), matched
   against each system's repo index, cached on the device. BIOS and firmware entries keep the plain console tile
   (libretro gives every SNES enhancement chip the same placeholder box).
