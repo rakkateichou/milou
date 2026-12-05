@@ -39,7 +39,8 @@ extensions.getByName("ksp").withGroovyBuilder {
 tasks.matching { it.name == "mergeDebugAssets" }.configureEach { mustRunAfter("kspDebugKotlin") }
 
 dependencies {
-    "testImplementation"("androidx.room:room-testing:2.8.4")
     // Virtual time for the torrent session keeper's idle delay (the version of kotlinx-coroutines-core the app uses).
+    // Above room-testing, so that other tracks' additions at the end of this block merge without a conflict.
     "testImplementation"("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
+    "testImplementation"("androidx.room:room-testing:2.8.4")
 }
