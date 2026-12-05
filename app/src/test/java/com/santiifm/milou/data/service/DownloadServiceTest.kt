@@ -2,7 +2,6 @@ package com.santiifm.milou.data.service
 
 import android.Manifest
 import android.os.Looper
-import androidx.datastore.preferences.core.emptyPreferences
 import androidx.room.Room
 import com.santiifm.milou.data.library.FrontendNotifier
 import com.santiifm.milou.data.library.LibraryInstaller
@@ -17,8 +16,6 @@ import com.santiifm.milou.data.local.entity.leafName
 import com.santiifm.milou.data.local.entity.withRomInfo
 import com.santiifm.milou.data.model.DownloadStatus
 import com.santiifm.milou.data.repository.ConsoleRepository
-import com.santiifm.milou.data.repository.SettingsRepository
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -209,6 +206,31 @@ class DownloadServiceTest {
     }
 
     @Test
+    fun `an HTTP download keeps to the speed limit, which Settings gives in KB per second`() {
+        val body = Random(27).nextBytes(300_000)
+        val server = server(body).apply { stallAfter = 250_000 }
+        val game = httpFile("Slow (USA).gba", server.url, body.size.toLong())
+        catalog(game)
+        settings.limitSpeed.value = 100f // "100 KB/s"
+        val service = service()
+
+        service.startDownload(game)
+        assertTrue("the download never got to its read", server.stalled.tryAcquire(20, TimeUnit.SECONDS))
+        // The first 250,000 bytes come at once; the download reads them and waits for more. The throttle looks at
+        // the speed every 100 ms of reading, so with the rest it sees 250,000 bytes in a little over 150 ms.
+        Thread.sleep(150)
+        val released = System.nanoTime()
+        server.proceed.release()
+        waitFor("the install", timeoutMs = 30_000) { statusOf(game) == DownloadStatus.COMPLETED }
+        val seconds = (System.nanoTime() - released) / 1e9
+
+        // At 100 KB/s, 250,000 bytes take 2.4 s: the throttle holds the download about 2.2 s more. The setting taken
+        // for MB/s, it only held back downloads faster than 100 MB/s, and this one ended at once.
+        assertTrue("took ${"%.2f".format(seconds)} s after the stall", seconds >= 1.0)
+        assertArrayEquals(body, File(roms, "gba/Slow (USA).gba").readBytes())
+    }
+
+    @Test
     fun `a playlist queues each of its discs once, from the playlist's own source`() {
         val playlist = "Game (USA) (Disc 1).chd\nGame (USA) (Disc 2).chd\n".toByteArray()
         val m3uServer = server(playlist)
@@ -231,40 +253,6 @@ class DownloadServiceTest {
             ),
             shown().map { it.replace("DOWNLOADING", "QUEUED") },
         )
-    }
-
-    private class FakeSettings(roms: File) : SettingsRepository {
-        override val downloadDirectory = MutableStateFlow("")
-        override val separateByConsole = MutableStateFlow(true)
-        override val limitSpeed = MutableStateFlow(Float.POSITIVE_INFINITY)
-        override val autoUnzip = MutableStateFlow(true)
-        override val concurrentDownloads = MutableStateFlow(3)
-        override val consoleDownloadDirectories = MutableStateFlow(emptyMap<String, String>())
-
-        override suspend fun updateDownloadDirectory(path: String) = emptyPreferences()
-        override suspend fun setSeparateByConsole(enabled: Boolean) = emptyPreferences()
-        override suspend fun setLimitSpeed(limit: Float) = emptyPreferences()
-        override suspend fun setAutoUnzip(enabled: Boolean) = emptyPreferences()
-        override suspend fun setConcurrentDownloads(count: Int) = emptyPreferences()
-        override suspend fun updateConsoleDownloadDirectory(consoleId: String, path: String) {}
-
-        override val libraryMode = MutableStateFlow(true)
-        override val libraryRoot = MutableStateFlow(roms.absolutePath)
-        override val keepZip = MutableStateFlow(true)
-        override val discLayout = MutableStateFlow("SUBFOLDER")
-        override val platformOverrides = MutableStateFlow(emptyMap<String, String>())
-        override val browseFilter = MutableStateFlow("")
-        override val browseGrid = MutableStateFlow(true)
-        override val romsTreeUri = MutableStateFlow("")
-
-        override suspend fun setLibraryMode(enabled: Boolean) {}
-        override suspend fun setLibraryRoot(path: String) {}
-        override suspend fun setKeepZip(enabled: Boolean) {}
-        override suspend fun setDiscLayout(layout: String) {}
-        override suspend fun setPlatformOverride(consoleId: String, platformId: String) {}
-        override suspend fun setBrowseFilter(encoded: String) {}
-        override suspend fun setBrowseGrid(grid: Boolean) {}
-        override suspend fun setRomsTreeUri(uri: String) {}
     }
 
     private companion object {

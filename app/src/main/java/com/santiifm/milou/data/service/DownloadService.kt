@@ -405,7 +405,8 @@ class DownloadService @Inject constructor(
             val timeSinceCheck = (now - lastSpeedCheckTime) / 1000f
             if (timeSinceCheck >= Constants.SPEED_CHECK_INTERVAL_MS / 1000f) {
                 val spd = downloadSpeedController.calculateSpeed(bytesSinceCheck, timeSinceCheck)
-                downloadSpeedController.applySpeedThrottling(spd, initialSpeedLimit, bytesSinceCheck, timeSinceCheck)
+                // Milou r: the setting is in KB/s, the speed in MB/s.
+                downloadSpeedController.applySpeedThrottling(spd, SpeedLimit.httpMbPerSecond(initialSpeedLimit), bytesSinceCheck, timeSinceCheck)
                 lastSpeedCheckTime = now
                 bytesSinceCheck = 0L
             }

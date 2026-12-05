@@ -22,4 +22,13 @@ class SpeedLimitTest {
         assertEquals(0, SpeedLimit.torrentBytesPerSecond(Float.NaN))
         assertEquals("too large for an int: as good as none", Int.MAX_VALUE, SpeedLimit.torrentBytesPerSecond(Float.MAX_VALUE))
     }
+
+    @Test
+    fun `the HTTP throttle gets the setting in MB per second, as it measures the speed`() {
+        assertEquals(0.265625f, SpeedLimit.httpMbPerSecond(272f), 0f)
+        assertEquals(1000f / 1024f, SpeedLimit.httpMbPerSecond(1000f), 0f)
+        assertEquals(Float.POSITIVE_INFINITY, SpeedLimit.httpMbPerSecond(Float.POSITIVE_INFINITY), 0f)
+        assertEquals(Float.POSITIVE_INFINITY, SpeedLimit.httpMbPerSecond(0f), 0f)
+        assertEquals(Float.POSITIVE_INFINITY, SpeedLimit.httpMbPerSecond(Float.NaN), 0f)
+    }
 }

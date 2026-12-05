@@ -14,4 +14,12 @@ object SpeedLimit {
     fun torrentBytesPerSecond(kbs: Float): Int =
         if (!kbs.isFinite() || kbs <= 0f) 0
         else (kbs.toDouble() * 1024).roundToLong().coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+
+    /**
+     * The limit DownloadSpeedController holds an HTTP download to for the setting [kbs]: MB/s (1 MB = 1024 KB), as its
+     * measured speed is; infinity for no limit. DownloadService used to give it the setting as it is, in KB/s, so it
+     * only slowed a download that went faster than 272 MB/s when Settings said 272 KB/s: never.
+     */
+    fun httpMbPerSecond(kbs: Float): Float =
+        if (!kbs.isFinite() || kbs <= 0f) Float.POSITIVE_INFINITY else kbs / 1024f
 }
