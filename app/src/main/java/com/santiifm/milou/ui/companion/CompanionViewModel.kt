@@ -223,16 +223,12 @@ class CompanionViewModel @Inject constructor(
     private val selected = MutableStateFlow<BrowseRow?>(null)
     private val browseFocus = MutableStateFlow(false to false)
     private val memory = MutableStateFlow(DetailsMemory())
-    private val hiding = CompanionHide()
+    private val hiding = CompanionHide(prefs.enabled, viewModelScope) // the switch turned on undoes Hide
     /** Console short names seen so far, so a newly focused game's cover has its label at once. */
     private val labels = ConcurrentHashMap<String, String>()
 
     override val enabled: StateFlow<Boolean> = prefs.enabled
     override val hidden: StateFlow<Boolean> = hiding.hidden
-
-    init {
-        hiding.followSwitch(prefs.enabled, viewModelScope) // the switch turned on undoes Hide
-    }
 
     private val _navRequests = MutableSharedFlow<CompanionRequest>(
         extraBufferCapacity = 1,

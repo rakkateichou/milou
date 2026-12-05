@@ -1,5 +1,8 @@
 package com.santiifm.milou.ui.companion
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -195,7 +198,7 @@ class CompanionSwitchTest {
 
     @Test
     fun `Hide lasts until the next start that isn't a recreation`() {
-        val hide = CompanionHide()
+        val hide = CompanionHide(MutableStateFlow(true), CoroutineScope(Dispatchers.Unconfined))
         hide.onForeground()
         assertFalse(hide.hidden.value)
         hide.hide()

@@ -31,15 +31,11 @@ class CompanionHostTest {
     /** As CompanionViewModel puts it together. */
     private class FakeSource : CompanionSource {
         val scope = MainScope()
-        val hide = CompanionHide()
         override val enabled = MutableStateFlow(true)
+        val hide = CompanionHide(enabled, scope)
         override val hidden: StateFlow<Boolean> get() = hide.hidden
         override fun onForeground() = hide.onForeground()
         override fun onBackground(recreating: Boolean) = hide.onBackground(recreating)
-
-        init {
-            hide.followSwitch(enabled, scope)
-        }
     }
 
     private class FakeWindow(override val displayId: Int, private val onSelf: (CompanionWindow) -> Unit) : CompanionWindow {
