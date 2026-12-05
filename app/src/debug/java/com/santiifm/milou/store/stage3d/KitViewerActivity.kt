@@ -34,20 +34,26 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import com.santiifm.milou.core.covers.LibretroThumbnails
+import com.santiifm.milou.store.meta.CoverColorCache
+import com.santiifm.milou.store.meta.CoverColors
+import com.santiifm.milou.store.stage3d.kit.BackFacts
 import com.santiifm.milou.ui.companion.companionDisplayId
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import kotlin.math.roundToInt
 
 /**
- * Milou r, debug builds only: the 3D kit on the device, before the store uses it (plan #13).
+ * Milou r, debug builds only: the 3D kit on the device, before the store uses it (plan #13, #14).
  *
  * The top screen is the mockup's PSP shelf (shots/gallery/2-psp-shelf-umd-cases.png: same stage, same line, same
- * places, for a 1:1 overlay) and under it a plank of five keep cases with discs. The bottom screen (a Presentation on
+ * places, for a 1:1 overlay) and under it a plank with one of every case format (PS1, PS2, GameCube, Dreamcast, Sega
+ * CD, DS, 3DS, PS Vita, generic), sized to fit the plank. The bottom screen (a Presentation on
  * the companion display, or a panel on the right when there is none) has the turntable on a TextureView, on the same
  * Engine, and the controls: state, turn, download, spin, the interrupted open and close, reduced motion, and the
  * frame counters (nothing may count up while nothing moves).
@@ -69,6 +75,8 @@ class KitViewerActivity : ComponentActivity() {
     private lateinit var root: FrameLayout
     private val handler = Handler(Looper.getMainLooper())
     private val arts = HashMap<String, Deferred<Bitmap?>>()
+    private val snaps = HashMap<String, Deferred<Bitmap?>>()
+    private val colors by lazy { CoverColorCache(File(filesDir, CoverColorCache.FILE)) }
     private val drag = TurnDrag()
     private var syncing = false
     private var released = false
@@ -95,13 +103,17 @@ class KitViewerActivity : ComponentActivity() {
             .plank(-20f, LINE_BOTTOM, W + 40f)
 
         // The shelf, laid out like dir-d.js track(): left to right from PX with a 16 dp gap, near the plank's front.
+        // The second row has every case format: its fit box shrinks until the row fits the plank.
         val centres = FloatArray(ITEMS.size)
         val rows = IntArray(ITEMS.size)
         val x = floatArrayOf(PX, PX)
+        val k = floatArrayOf(1f, rowScale(ITEMS.filter { it.row == 1 }.map { KitFormats.of(it.format) }, ROW_W, GAP))
         ITEMS.forEachIndexed { i, item ->
             val format = KitFormats.of(item.format)
-            val px = format.fit(OBJ_W, OBJ_H)
-            val o = GameObject3d(top, item.id, item.title, format, px, Tones.of(item.id, item.title))
+            val px = format.fit(OBJ_W * k[item.row], OBJ_H * k[item.row])
+            val o = GameObject3d(top, item.id, item.title, format, px, tonesOf(item))
+            // Opened or turned round: the back, the inside and the medium's prints too.
+            o.onNeedFull = { loadPrints(o, item, tier = 0, full = true) }
             o.placeAt(x[item.row], if (item.row == 0) LINE_TOP else LINE_BOTTOM, DEPTH / 2 - o.d / 2 - 6f)
             centres[i] = x[item.row] + o.w / 2
             rows[i] = item.row
@@ -167,22 +179,33 @@ class KitViewerActivity : ComponentActivity() {
 
     // ---- prints ----
 
-    private fun artOf(item: KitItem): Deferred<Bitmap?> = arts.getOrPut(item.id) {
-        lifecycleScope.async {
-            val name = item.art ?: return@async null
-            val system = item.system ?: return@async null
-            try {
-                PrintShop.loadArt(this@KitViewerActivity, LibretroThumbnails.githubUrl(system, LibretroThumbnails.thumbnailName(name)))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                null
-            }
+    private fun artOf(item: KitItem): Deferred<Bitmap?> = arts.getOrPut(item.id) { thumbnail(item, "Named_Boxarts") }
+
+    /** The in-game screenshot for the back, when libretro has one. */
+    private fun snapOf(item: KitItem): Deferred<Bitmap?> = snaps.getOrPut(item.id) {
+        if (item.snap) thumbnail(item, "Named_Snaps") else CompletableDeferred(null)
+    }
+
+    private fun thumbnail(item: KitItem, kind: String): Deferred<Bitmap?> = lifecycleScope.async {
+        val name = item.art ?: return@async null
+        val system = item.system ?: return@async null
+        try {
+            PrintShop.loadArt(this@KitViewerActivity, LibretroThumbnails.githubUrl(system, LibretroThumbnails.thumbnailName(name), kind))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
         }
     }
 
-    private fun loadPrints(obj: GameObject3d, item: KitItem, tier: Int) {
-        val keys = ObjectPrints.keys(item.id, obj.format, tier)
+    /** The cover's colours, once they are known (read from the art the first time it loads, kept in a file). */
+    private fun colorKey(item: KitItem) = item.art?.let { "${item.system}/$it" }
+
+    private fun tonesOf(item: KitItem, c: CoverColors? = colorKey(item)?.let { colors[it] }): Tones =
+        Tones.of(item.id, item.title, c?.vivid, c?.average)
+
+    private fun loadPrints(obj: GameObject3d, item: KitItem, tier: Int, full: Boolean = false) {
+        val keys = ObjectPrints.keys(item.id, obj.format, tier, full)
         val missing = keys.filter { it !in core.prints }
         if (missing.isEmpty()) {
             keys.forEach(obj::attach)
@@ -190,8 +213,14 @@ class KitViewerActivity : ComponentActivity() {
         }
         lifecycleScope.launch {
             val art = artOf(item).await()
+            val shot = if (missing.any { it.kind == PrintKind.BACK }) snapOf(item).await() else null
             val drawn = withContext(Dispatchers.Default) {
-                ObjectPrints.draw(missing, art, item.title, obj.format, obj.tones, obj.w, obj.h, obj.d, obj.px)
+                // The prints in the cover's own colours (the object's materials get them from the next launch on).
+                val key = colorKey(item)
+                val c = if (art != null && key != null) colors.getOrPut(key) { CoverColors.of(art) } else null
+                val tones = if (c != null) tonesOf(item, c) else obj.tones
+                ObjectPrints.draw(missing, art, item.title, obj.format, tones, obj.w, obj.h, obj.d, obj.px,
+                    obj.mz, item.facts ?: BackFacts(item.title), shot)
             }
             if (obj.destroyed) drawn.values.forEach { it.recycle() }
             else ObjectPrints.show(core, obj, keys, drawn)
@@ -286,10 +315,13 @@ class KitViewerActivity : ComponentActivity() {
                 val item = ITEMS[state.selected]
                 val format = KitFormats.of(item.format)
                 val px = format.fit(148f, 160f)
-                val o = GameObject3d(screen, item.id, item.title, format, px, Tones.of(item.id, item.title))
+                val o = GameObject3d(screen, item.id, item.title, format, px, tonesOf(item))
                 o.placeAt(106f - o.w / 2, 197f + 1f, 0f)
                 tt = o; ttFor = state.selected; ttApplied = null
                 loadPrints(o, item, tier = 1)
+                // The turntable shows every side: the full prints now, not on the first turn.
+                o.onNeedFull = { loadPrints(o, item, tier = 1, full = true) }
+                o.ensureFull()
             }
             val o = tt ?: return
             o.rig.reduced = state.reduced
@@ -472,6 +504,9 @@ class KitViewerActivity : ComponentActivity() {
         private const val GAP = 16f
         private const val DEPTH = 64f
 
+        /** The second row's room on the plank: from PX to the screen's edge. */
+        private const val ROW_W = W - PX
+
         // The first shelf's line where the store's camera puts it (SHELF0 + LINE - camY = 286 + 166 - 224), the
         // next one a bay (226) under it.
         private const val LINE_TOP = 228f
@@ -481,12 +516,34 @@ class KitViewerActivity : ComponentActivity() {
         private const val TT_COLUMN = 232f
 
         private const val PSP = "Sony - PlayStation Portable"
+        private const val PS1 = "Sony - PlayStation"
         private const val PS2 = "Sony - PlayStation 2"
         private const val GC = "Nintendo - GameCube"
+        private const val DC = "Sega - Dreamcast"
+        private const val SCD = "Sega - Mega-CD - Sega CD"
+        private const val NDS = "Nintendo - Nintendo DS"
+        private const val N3DS = "Nintendo - Nintendo 3DS"
+        private const val VITA = "Sony - PlayStation Vita"
+
+        /** A made-up blurb, so the back's description block shows on the device (the store prints only real ones). */
+        private const val SAMPLE_BLURB = "Sample text from the kit viewer, standing in for the store's description of " +
+            "the game: the back prints it under the screenshot when the data has one longer than forty characters."
 
         /**
-         * The mockup's PSP shelf (Lumines has no box art there: a placeholder, downloading) and five keep cases with
-         * discs. Thumbnail names are libretro's (unchecked: one that isn't found shows the placeholder).
+         * The fit box scale (at most 1) at which [formats] side by side, [gap] apart, fit in [room] dp: the widths at
+         * the shelf's fit box scale with it.
+         */
+        fun rowScale(formats: List<KitFormat>, room: Float, gap: Float): Float {
+            val widths = formats.sumOf { (it.w * it.fit(OBJ_W, OBJ_H)).toDouble() }.toFloat()
+            if (widths <= 0f) return 1f
+            return ((room - gap * (formats.size - 1)) / widths).coerceIn(0.1f, 1f)
+        }
+
+        /**
+         * The mockup's PSP shelf (Lumines has no box art there: a placeholder, downloading) and one game of every case
+         * format, its back's facts from the mockup's data.json where it has them (missing ones stay missing). Thumbnail
+         * names are libretro's (unchecked: one that isn't found shows the placeholder, a missing screenshot a
+         * type-only back).
          */
         val ITEMS = listOf(
             KitItem("psp-0", "LocoRoco", "PSP", 0, PSP, "LocoRoco (USA)"),
@@ -498,10 +555,23 @@ class KitViewerActivity : ComponentActivity() {
             KitItem("psp-6", "God of War: Chains of Olympus", "PSP", 0, PSP, "God of War - Chains of Olympus (USA)"),
             KitItem("psp-7", "Persona 3 Portable", "PSP", 0, PSP, "Shin Megami Tensei - Persona 3 Portable (USA)"),
             KitItem("psp-8", "Metal Gear Solid: Peace Walker", "PSP", 0, PSP, "Metal Gear Solid - Peace Walker (USA)"),
-            KitItem("ps2-30", "Gran Turismo 4", "PS2", 1, PS2, "Gran Turismo 4 (USA)"),
-            KitItem("ps2-31", "Shadow of the Colossus", "PS2", 1, PS2, "Shadow of the Colossus (USA)"),
-            KitItem("ps2-32", "Okami", "PS2", 1, PS2, "Okami (USA)"),
-            KitItem("gc-70", "Metroid Prime", "GC", 1, GC, "Metroid Prime (USA)"),
+            KitItem("ps1-19", "Final Fantasy VII", "PS1", 1, PS1, "Final Fantasy VII (USA) (Disc 1)",
+                BackFacts("Final Fantasy VII", "Role-playing (RPG)", 1997, "Square", "Sony Computer Entertainment / Square",
+                    listOf("En"), SAMPLE_BLURB, "USA", 483_813_448L), snap = true),
+            KitItem("ps2-32", "Shadow of the Colossus", "PS2", 1, PS2, "Shadow of the Colossus (USA)",
+                BackFacts("Shadow of the Colossus", "Action", 2005, "Sony Computer Entertainment Japan", "Sony Computer Entertainment",
+                    listOf("En"), null, "USA", 736_779_319L), snap = true),
+            KitItem("gc-71", "Metroid Prime", "GC", 1, GC, "Metroid Prime (USA)",
+                BackFacts("Metroid Prime", languages = listOf("En"), region = "USA", sizeBytes = 1_159_093_902L), snap = true),
+            KitItem("dc-111", "Jet Grind Radio", "DC", 1, DC, "Jet Grind Radio (USA)",
+                BackFacts("Jet Grind Radio", languages = listOf("En"), region = "USA", sizeBytes = 803_649_992L), snap = true),
+            KitItem("scd-1", "Sonic CD", "SCD", 1, SCD, "Sonic CD (USA)"),
+            KitItem("nds-97", "Chrono Trigger", "NDS", 1, NDS, "Chrono Trigger (USA) (En,Fr)",
+                BackFacts("Chrono Trigger", "Role-playing (RPG)", 2008, "Square Enix", null, listOf("En", "Fr"), null, "USA", 63_383_269L),
+                snap = true),
+            KitItem("3ds-103", "Fire Emblem - Awakening", "3DS", 1, N3DS, "Fire Emblem - Awakening (USA)",
+                BackFacts("Fire Emblem - Awakening", languages = listOf("En"), region = "USA", sizeBytes = 1_040_236_951L)),
+            KitItem("vita-1", "Gravity Rush", "VITA", 1, VITA, "Gravity Rush (USA)"),
             KitItem("x-1", "Homebrew Disc", "X", 1, null, null),
         )
     }

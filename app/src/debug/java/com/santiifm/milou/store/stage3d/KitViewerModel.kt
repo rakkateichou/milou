@@ -1,8 +1,13 @@
 package com.santiifm.milou.store.stage3d
 
 import android.view.KeyEvent
+import com.santiifm.milou.store.stage3d.kit.BackFacts
 
-/** One game of the kit viewer: [row] 0 is the top shelf; [art] a box-art thumbnail name, null for a placeholder. */
+/**
+ * One game of the kit viewer: [row] 0 is the top shelf; [art] a box-art thumbnail name, null for a placeholder;
+ * [facts] what its back prints (null: the title only); [snap] whether libretro has an in-game screenshot under the
+ * same name for the back.
+ */
 data class KitItem(
     val id: String,
     val title: String,
@@ -10,6 +15,8 @@ data class KitItem(
     val row: Int,
     val system: String?,
     val art: String?,
+    val facts: BackFacts? = null,
+    val snap: Boolean = false,
 )
 
 /** What the viewer's controls change: the shelf objects' looks, which one is selected, the turntable's turn. */
