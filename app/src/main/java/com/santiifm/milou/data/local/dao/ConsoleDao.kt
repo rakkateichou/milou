@@ -40,4 +40,11 @@ interface ConsoleDao {
 
     @Query("DELETE FROM consoles")
     suspend fun clearAll()
+
+    /**
+     * Milou r: adds the consoles the table doesn't have and leaves the others as they are. REPLACE deletes an existing
+     * row first, and the catalog's foreign key (ON DELETE CASCADE) takes every file of that console with it.
+     */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertConsolesIgnore(consoles: List<ConsoleEntity>)
 }

@@ -81,6 +81,15 @@ applied by one line at the end of `app/build.gradle.kts`.
   SHA-256; otherwise it is deleted and the download fails without retrying. Unfinished files wait in
   `cache/http_data/<link>/` while their download is in the list, and go when it is installed or removed. With library
   mode off, HTTP downloads go straight into the download folder and start again each time, as upstream's do.
+- **Consoles reach existing installs** (`store/boot/CatalogBootstrap.kt`). The fork's consoles go in its own
+  `assets/consoles_r.json` (same format as upstream's `consoles.json`, which the fork never edits; a console in both
+  is the fork's). At every start, bundled consoles the database has never had are added and scraped, and a first
+  scrape that was cut short is finished; before, the catalog was only made on an empty database. Consoles are added
+  with IGNORE inserts, never REPLACE: replacing a console deletes its row, and the catalog's foreign key cascades to
+  every file of it. A console deleted in Sources stays deleted. Which consoles were added and whose scrape finished
+  is kept in the `milou_r_catalog` preferences; on an existing database, a console with catalog files counts as
+  finished. The start-up work (add consoles, library scan, download queue, scrape) runs once per process
+  (`store/boot/StartupWork.kt`), whichever activity starts first.
 - Box art comes from [libretro-thumbnails](https://github.com/libretro-thumbnails) (no account or key), matched
   against each system's repo index, cached on the device. BIOS and firmware entries keep the plain console tile
   (libretro gives every SNES enhancement chip the same placeholder box).

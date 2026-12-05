@@ -14,12 +14,11 @@ import com.santiifm.milou.data.model.Console
 import com.santiifm.milou.data.model.ContentType
 import com.santiifm.milou.data.model.Manufacturer
 import com.santiifm.milou.data.model.UrlEntry
-import com.santiifm.milou.data.repository.ConsoleRepository
 import com.santiifm.milou.data.repository.SettingsRepository
 import com.santiifm.milou.data.service.DatabaseScrapingService
-import com.santiifm.milou.data.service.DefaultSourcesLoader
 import com.santiifm.milou.data.service.TorrentHandleRegistry
 import com.santiifm.milou.data.state.RescanStateHolder
+import com.santiifm.milou.store.boot.StartupWork
 import com.santiifm.milou.util.FileParsingUtils
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -42,8 +41,7 @@ class SourcesViewModel @Inject constructor(
     private val databaseScrapingService: DatabaseScrapingService,
     private val manufacturerDao: ManufacturerDao,
     private val consoleDao: ConsoleDao,
-    private val defaultSourcesLoader: DefaultSourcesLoader,
-    private val consoleRepository: ConsoleRepository,
+    private val startupWork: StartupWork, // Milou r
     private val rescanStateHolder: RescanStateHolder,
     private val settingsRepository: SettingsRepository,
     private val torrentHandleRegistry: TorrentHandleRegistry
@@ -87,36 +85,8 @@ class SourcesViewModel @Inject constructor(
     private val _selectedConsoleId = MutableStateFlow<String?>(null)
     val selectedConsoleId: StateFlow<String?> = _selectedConsoleId.asStateFlow()
 
-    fun loadDefaultSources(context: Context) {
-        viewModelScope.launch {
-            if (consoleRepository.isDatabaseEmpty()) {
-                rescanStateHolder.setRescanning(true)
-                try {
-                    defaultSourcesLoader.loadDefaultSourcesToDatabase(context)
-                    var totalFiles = 0; var totalTags = 0; var processedConsoles = 0
-                    val currentManufacturers = manufacturers.first()
-                    val totalConsoles = currentManufacturers.sumOf { it.consoles.size }
-                    rescanStateHolder.setProgressMessage("Starting initial scrape of $totalConsoles consoles...")
-                    for (manufacturer in currentManufacturers) {
-                        for (console in manufacturer.consoles) {
-                            processedConsoles++
-                            rescanStateHolder.setProgressMessage(
-                                "Processing console $processedConsoles/$totalConsoles: ${console.name}")
-                            val (files, tags) = databaseScrapingService.scrapeManufacturer(
-                                Manufacturer(manufacturer.id, manufacturer.name, listOf(console)),
-                                onScrapeError = { rescanStateHolder.setErrorMessage(it) }
-                            )
-                            totalFiles += files; totalTags += tags
-                        }
-                    }
-                } finally {
-                    rescanStateHolder.setRescanning(false)
-                    rescanStateHolder.clearProgressMessage()
-                    rescanStateHolder.clearTorrentFetchProgress()
-                }
-            }
-        }
-    }
+    /** Milou r: the catalog bootstrap runs in [StartupWork] (once per process, and for an existing database too). */
+    fun loadDefaultSources(@Suppress("UNUSED_PARAMETER") context: Context) = startupWork.start()
 
     fun rescanAllSources() {
         viewModelScope.launch {
