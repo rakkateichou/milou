@@ -44,22 +44,24 @@ object TorrentRun {
         Array(numFiles) { if (it in tracked) Priority.DEFAULT else Priority.IGNORE }
 
     /**
-     * Runs a torrent download: [run] starts it, waits for its end and moves the file, and says whether it moved it
-     * (the move lets go of the file itself). However else the run ends (FAILED, STOPPED, a failed move, an exception
-     * from the start or the move, Stop), [letGo] runs, also when the run was cancelled. A run that ended FAILED used to
-     * stay tracked: the bridge's next poll showed it downloading for good, Retry did nothing, and the torrent session
-     * and the foreground service never went idle. An error from [letGo] doesn't hide one from [run].
+     * Runs a torrent download: [run] starts it, waits for its end and moves the file, and says whether the file was
+     * let go of already: by the move (finishDownload), by a start that never tracked it, or by a Stop (DownloadService
+     * tells by the file's info being gone, so upstream's run and move stay as they were). However else the run ends
+     * (FAILED, STOPPED, a failed move, an exception from the start or the move, Stop), [letGo] runs, also when the run
+     * was cancelled. A run that ended FAILED used to stay tracked: the bridge's next poll showed it downloading for
+     * good, Retry did nothing, and the torrent session and the foreground service never went idle. An error from
+     * [letGo] doesn't hide one from [run].
      *
      * A new run of the same download can't be tracked before [letGo] is done: the queue runs downloads of one file name
      * one at a time, and the next one only starts once this run's job has completed.
      */
     suspend fun lettingGo(letGo: suspend () -> Unit, run: suspend () -> Boolean) {
-        val moved = try {
+        val letGoOf = try {
             run()
         } catch (e: Throwable) {
             withContext(NonCancellable) { runCatching { letGo() }.exceptionOrNull()?.let(e::addSuppressed) }
             throw e
         }
-        if (!moved) withContext(NonCancellable) { letGo() }
+        if (!letGoOf) withContext(NonCancellable) { letGo() }
     }
 }

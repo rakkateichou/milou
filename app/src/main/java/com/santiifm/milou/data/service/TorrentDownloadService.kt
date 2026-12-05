@@ -40,9 +40,15 @@ class TorrentDownloadService @Inject constructor(
 
     fun getFileInfo(key: DownloadKey): TorrentFileInfo? = fileInfoCache[key]
 
-    // Milou r: the torrent isn't removed under a start that hasn't tracked its file yet (TorrentStarts).
+    /**
+     * Milou r: the torrent isn't removed under a start that hasn't tracked its file yet ([TorrentStarts]). A start
+     * that ends without tracking it (no metadata, a file index past the torrent's, no download folder) lets go of the
+     * torrent it fetched, so a run's file is let go of once its info is gone ([getFileInfo]): moved, stopped, or never
+     * tracked.
+     */
     suspend fun startDownload(file: DownloadableFileEntity, requireSafDir: Boolean = true) {
         starts.during(file.torrentMagnet?.let(FileParsingUtils::optimizeMagnetUri)) { startTracking(file, requireSafDir) }
+        if (fileInfoCache[DownloadKey.of(file)] == null) cancelDownload(file)
     }
 
     private suspend fun startTracking(file: DownloadableFileEntity, requireSafDir: Boolean) = withContext(Dispatchers.IO) {

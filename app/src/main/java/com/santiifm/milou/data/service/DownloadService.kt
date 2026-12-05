@@ -185,12 +185,16 @@ class DownloadService @Inject constructor(
 
     private suspend fun performTorrentDownload(file: DownloadableFileEntity) {
         Log.d(TAG, "Starting torrent download for ${file.fileName}")
-        // Milou r: however the run ends, unless the move let go of the file, the torrent lets go of it (TorrentRun).
-        TorrentRun.lettingGo(letGo = { torrentDownloadService.cancelDownload(file) }) { runTorrent(file) }
+        // Milou r: however the run ends, the torrent lets go of the file, unless the move or the start already did:
+        // then the file's info is gone (TorrentRun, TorrentDownloadService.startDownload).
+        TorrentRun.lettingGo(letGo = { torrentDownloadService.cancelDownload(file) }) {
+            runTorrent(file)
+            torrentDownloadService.getFileInfo(DownloadKey.of(file)) == null
+        }
     }
 
-    /** Milou r: upstream's torrent run. Returns whether it moved the file (the move let go of it). */
-    private suspend fun runTorrent(file: DownloadableFileEntity): Boolean {
+    /** Milou r: upstream's torrent run. */
+    private suspend fun runTorrent(file: DownloadableFileEntity) {
         torrentDownloadService.startDownload(file, requireSafDir = !libraryLocator.libraryModeActive())
 
         // Collect just this file's status as a distinct flow instead of polling the full
@@ -202,14 +206,13 @@ class DownloadService @Inject constructor(
             .first { it == DownloadStatus.COMPLETED || it == DownloadStatus.FAILED || it == DownloadStatus.STOPPED }
 
         when (finalStatus) {
-            DownloadStatus.FAILED  -> { Log.e(TAG, "Torrent FAILED: ${file.fileName}"); queue.saveState(file, DownloadQueue.FAILED, null); return false }
-            DownloadStatus.STOPPED -> { Log.i(TAG, "Torrent STOPPED: ${file.fileName}"); return false }
-            else -> return moveTorrentFile(file)
+            DownloadStatus.FAILED  -> { Log.e(TAG, "Torrent FAILED: ${file.fileName}"); queue.saveState(file, DownloadQueue.FAILED, null); return }
+            DownloadStatus.STOPPED -> { Log.i(TAG, "Torrent STOPPED: ${file.fileName}"); return }
+            else -> moveTorrentFile(file)
         }
     }
 
-    // Milou r: returns whether it moved the file (and let go of it: finishDownload).
-    private suspend fun moveTorrentFile(file: DownloadableFileEntity): Boolean {
+    private suspend fun moveTorrentFile(file: DownloadableFileEntity) {
         try {
             val libraryMode = libraryLocator.libraryModeActive()
             val downloadDirUri = if (libraryMode) android.net.Uri.EMPTY else downloadFileManager.getDownloadDirectoryUri(file)
@@ -251,7 +254,7 @@ class DownloadService @Inject constructor(
                 TorrentCache.pruneEmptyDirs(internalFile.parentFile, File(context.cacheDir, "torrent_data"))
                 torrentDownloadService.finishDownload(file)
                 checkServiceLifecycle()
-                return true
+                return
             }
 
             val subPath = downloadFileManager.getSubPath(file)
@@ -292,12 +295,10 @@ class DownloadService @Inject constructor(
             Log.i(TAG, "Torrent processed successfully: ${file.fileName}")
             succeed(file, null)
             checkServiceLifecycle()
-            return true
 
         } catch (e: Exception) {
             Log.e(TAG, "Error processing torrent file for ${file.fileName}: ${e.message}", e)
             fail(file, e.message)
-            return false
         }
     }
 
