@@ -261,7 +261,10 @@ fun BrowseScreen(
                 }
             }
 
-            if (state.catalogEmpty && !state.loading) {
+            if (state.building) {
+                // Milou r: the top bar says which console the scrape is on; its games show here as they come in.
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            } else if (state.catalogEmpty && !state.loading) {
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("The catalog is empty.", style = MaterialTheme.typography.titleMedium)
                     Text("Add or rescan sources to fill it.", style = MaterialTheme.typography.bodySmall)

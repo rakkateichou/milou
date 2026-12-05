@@ -55,7 +55,19 @@ data class BrowseUiState(
     val libraryAccess: Boolean = true,
     val libraryMode: Boolean = true,
     val catalogEmpty: Boolean = false,
+    /** Milou r: the catalog is empty, and a scrape is filling it (the first start's, or a rescan in Sources). */
+    val building: Boolean = false,
 )
+
+/**
+ * Milou r: whether nothing matching means the catalog is empty ([BrowseUiState.catalogEmpty]: "Add or rescan
+ * sources") or still being filled by a scrape ([BrowseUiState.building]). Browse used to say the catalog was empty
+ * all through the first start's scrape, though its consoles were in and their games coming.
+ */
+fun BrowseUiState.withCatalog(matching: Int, catalogTotal: Int, scraping: Boolean): BrowseUiState {
+    val empty = matching == 0 && catalogTotal == 0
+    return copy(catalogEmpty = empty && !scraping, building = empty && scraping)
+}
 
 @OptIn(FlowPreview::class)
 @HiltViewModel
@@ -66,7 +78,7 @@ class BrowseViewModel @Inject constructor(
     private val downloadService: DownloadService,
     private val scanner: LibraryScanner,
     private val locator: LibraryLocator,
-    rescanState: RescanStateHolder,
+    private val rescanState: RescanStateHolder,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(BrowseUiState())
@@ -97,9 +109,19 @@ class BrowseViewModel @Inject constructor(
                 rescanState.lastRescanTime,
                 scanner.changes,
                 consoleRepository.getAllConsoles(),
-            ) { s, _, _, c -> s to c }.collect { (s, c) ->
+                rescanState.isRescanning, // Milou r: a scrape's start, for BrowseUiState.building
+            ) { s, _, _, c, _ -> s to c }.collect { (s, c) ->
                 consoles = c
                 if (s != null) reload(s)
+            }
+        }
+        // Milou r: a scrape reports each console as it starts on it, and the one before is in by then. While the
+        // catalog shows nothing, Browse looks again: the first start's games show as each console's come in, not
+        // only once all are done. Not once it shows games: a reload goes back to the first page.
+        viewModelScope.launch {
+            rescanState.progressMessage.collect {
+                val s = spec.value
+                if (s != null && _state.value.building) reload(s)
             }
         }
         // Save the filters (not on every keystroke).
@@ -120,6 +142,7 @@ class BrowseViewModel @Inject constructor(
             val rows = repository.page(s, PAGE, 0)
             val total = repository.count(s)
             val counts = repository.consoleCounts(s)
+            val catalogTotal = if (total == 0) repository.total() else total
             val chips = consoles.map { c ->
                 val platform = locator.platformFor(c.id)
                 ConsoleChip(c.id, platform?.shortName ?: c.name, counts[c.id] ?: 0)
@@ -127,8 +150,7 @@ class BrowseViewModel @Inject constructor(
             _state.value = _state.value.copy(
                 spec = s, rows = rows, rowsSpec = s, total = total, loading = false, endReached = rows.size < PAGE, consoles = chips,
                 libraryAccess = locator.hasAllFilesAccess(), libraryMode = settings.libraryMode.first(),
-                catalogEmpty = total == 0 && repository.total() == 0,
-            )
+            ).withCatalog(total, catalogTotal, rescanState.isRescanning.value)
         }
     }
 
