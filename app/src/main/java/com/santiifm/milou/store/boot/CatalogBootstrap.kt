@@ -14,6 +14,7 @@ import com.santiifm.milou.data.model.Console
 import com.santiifm.milou.data.model.Manufacturer
 import com.santiifm.milou.data.service.DatabaseScrapingService
 import com.santiifm.milou.data.state.RescanStateHolder
+import com.santiifm.milou.store.boot.ScrapeLedger.State
 import com.santiifm.milou.store.catalog.StoreGamesBuilder
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -42,10 +43,16 @@ fun interface ConsoleScraper {
  * - [scrapeUnfinished] scrapes the consoles whose scrape hasn't finished, on IO, showing the rescan progress, and
  *   builds each console's store games ([StoreGamesBuilder]) once its scrape is done.
  *
- * Which consoles it has added and whose scrape has finished is kept in a small preferences file of its own (the
+ * Which consoles it has added and how far their scrape got is kept in a small preferences file of its own (the
  * [ScrapeLedger]), so a console the owner deleted in Sources stays deleted. A bundled console it hasn't seen before
  * that is already in the database is taken as it is: finished if it has catalog files (an existing install doesn't
  * re-scrape anything), unfinished if it has none.
+ *
+ * Only a console whose own scrape here was cut short ([ScrapeLedger.State.SCRAPING]) is cleared before it is scraped
+ * again. One that is unfinished because nothing has filled it yet (a new console, or a scrape that failed without a
+ * file) is scraped only while it still has no files: once a rescan or refresh in Sources has filled it, its catalog is
+ * the owner's and it counts as finished. Clearing it again would lose that catalog whenever the next scrape failed
+ * (a start without network).
  */
 @Singleton
 class CatalogBootstrap internal constructor(
@@ -108,7 +115,10 @@ class CatalogBootstrap internal constructor(
             }
             // Only after the insert: a ledger entry means the console was in the database. If the app dies in between,
             // the next start finds the new console in the database without files and takes it as unfinished.
-            ledger.record(adopted + added.associate { it.id to false })
+            ledger.record(
+                adopted.mapValues { (_, done) -> if (done) State.FINISHED else State.UNFINISHED } +
+                    added.associate { it.id to State.UNFINISHED }
+            )
             if (added.isNotEmpty() || adopted.isNotEmpty()) {
                 Log.i(TAG, "Added ${added.map { it.id }}, took ${adopted.keys} (finished: ${adopted.filterValues { it }.keys})")
             }
@@ -116,29 +126,51 @@ class CatalogBootstrap internal constructor(
     }
 
     /**
-     * Scrapes every console whose scrape hasn't finished, one at a time. A console that was cut short is cleared first,
-     * so its files aren't added twice. A scrape that fails leaves the console unfinished, for the next start, only when
-     * it got no files at all; otherwise the error is shown as for any scrape and the owner can refresh it in Sources.
+     * Scrapes every console whose scrape hasn't finished, one at a time.
+     *
+     * - A console whose scrape here was cut short (the app died, or the work was cancelled) is cleared first, so its
+     *   files aren't added twice.
+     * - An unfinished console that has files by now was filled by a rescan or refresh in Sources: it is finished and
+     *   left as it is.
+     * - A scrape that fails leaves the console unfinished, for the next start, only when it got no files at all;
+     *   otherwise it is finished and the owner can refresh it in Sources. The error is shown the first time only, not
+     *   at every start the source is still failing (the app started without network).
      */
     suspend fun scrapeUnfinished() = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (rescan.isRescanning.value) return@withLock // a rescan is running; whatever is left waits for the next start
-            val unfinished = consoleDao.getAllConsoles().first().filter { ledger.isUnfinished(it.id) }
+            val consoles = consoleDao.getAllConsoles().first()
+            val withFiles = consolesWithFiles()
+            val refreshed = consoles.filter { ledger.state(it.id)?.unfilled == true && it.id in withFiles }
+            if (refreshed.isNotEmpty()) {
+                ledger.record(refreshed.associate { it.id to State.FINISHED })
+                Log.i(TAG, "Filled since in Sources, finished: ${refreshed.map { it.id }}")
+            }
+            val unfinished = consoles.filter { console ->
+                when (ledger.state(console.id)) {
+                    State.SCRAPING -> true
+                    State.UNFINISHED, State.FAILED -> console.id !in withFiles
+                    State.FINISHED, null -> false
+                }
+            }
             if (unfinished.isEmpty()) return@withLock
             rescan.setRescanning(true)
             try {
                 rescan.setProgressMessage("Starting initial scrape of ${unfinished.size} consoles...")
                 unfinished.forEachIndexed { i, console ->
                     rescan.setProgressMessage("Processing console ${i + 1}/${unfinished.size}: ${console.name}")
+                    val failedBefore = ledger.state(console.id) == State.FAILED
+                    // Before the files go: if the app dies from here on, the next start clears and scrapes it again.
+                    ledger.set(console.id, State.SCRAPING)
                     fileDao.deleteFilesByConsoleId(console.id)
                     var failed = false
                     scraper.scrape(console) { message ->
                         failed = true
-                        rescan.setErrorMessage(message)
+                        if (!failedBefore) rescan.setErrorMessage(message)
                     }
-                    currentCoroutineContext().ensureActive() // cancelled mid-scrape: not finished
+                    currentCoroutineContext().ensureActive() // cancelled mid-scrape: still SCRAPING, not finished
                     val files = fileCount(console.id)
-                    if (!failed || files > 0) ledger.finish(console.id)
+                    ledger.set(console.id, if (!failed || files > 0) State.FINISHED else State.FAILED)
                     afterScrape(console.id) // its store games, as soon as its catalog is in
                     Log.i(TAG, "Scraped ${console.id}: $files files${if (failed) ", with errors" else ""}")
                 }
@@ -163,29 +195,42 @@ class CatalogBootstrap internal constructor(
 }
 
 /**
- * Milou r: the bundled consoles [CatalogBootstrap] has put in the database (or found there), each with whether its
- * scrape has finished. Written with commit(): the bootstrap runs on IO, and an entry has to be on disk before the work
+ * Milou r: the bundled consoles [CatalogBootstrap] has put in the database (or found there), each with how far its
+ * scrape got ([State]). Written with commit(): the bootstrap runs on IO, and an entry has to be on disk before the work
  * that relies on it goes on.
  */
 class ScrapeLedger(private val prefs: SharedPreferences) {
-    fun knows(consoleId: String): Boolean = prefs.contains(consoleId)
+    enum class State(val stored: String) {
+        /** Not scraped yet: added, or found in the database without files. */
+        UNFINISHED("unfinished"),
 
-    fun isUnfinished(consoleId: String): Boolean = prefs.getString(consoleId, null) == UNFINISHED
+        /** The bootstrap's scrape of it has started (and cleared its files) and not ended: cut short if it is still so. */
+        SCRAPING("scraping"),
 
-    /** Console id to whether its scrape has finished. */
-    fun record(consoles: Map<String, Boolean>) {
-        if (consoles.isEmpty()) return
-        prefs.edit(commit = true) { consoles.forEach { (id, done) -> putString(id, if (done) FINISHED else UNFINISHED) } }
+        /** Its scrape failed without a single file, and the error was shown. */
+        FAILED("failed"),
+
+        FINISHED("finished");
+
+        /** Nothing has filled it, as far as the bootstrap knows. */
+        val unfilled: Boolean get() = this == UNFINISHED || this == FAILED
     }
 
-    fun finish(consoleId: String) = record(mapOf(consoleId to true))
+    fun knows(consoleId: String): Boolean = prefs.contains(consoleId)
+
+    fun state(consoleId: String): State? = prefs.getString(consoleId, null)?.let { s -> State.entries.find { it.stored == s } }
+
+    fun record(consoles: Map<String, State>) {
+        if (consoles.isEmpty()) return
+        prefs.edit(commit = true) { consoles.forEach { (id, state) -> putString(id, state.stored) } }
+    }
+
+    fun set(consoleId: String, state: State) = record(mapOf(consoleId to state))
 
     fun clear() = prefs.edit(commit = true) { clear() }
 
     companion object {
         const val FILE = "milou_r_catalog"
-        private const val FINISHED = "finished"
-        private const val UNFINISHED = "unfinished"
     }
 }
 

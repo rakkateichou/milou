@@ -86,10 +86,17 @@ applied by one line at the end of `app/build.gradle.kts`.
   is the fork's). At every start, bundled consoles the database has never had are added and scraped, and a first
   scrape that was cut short is finished; before, the catalog was only made on an empty database. Consoles are added
   with IGNORE inserts, never REPLACE: replacing a console deletes its row, and the catalog's foreign key cascades to
-  every file of it. A console deleted in Sources stays deleted. Which consoles were added and whose scrape finished
+  every file of it. A console deleted in Sources stays deleted. Which consoles were added and how far their scrape got
   is kept in the `milou_r_catalog` preferences; on an existing database, a console with catalog files counts as
-  finished. The start-up work (add consoles, library scan, download queue, store games, scrape) runs once per process
-  (`store/boot/StartupWork.kt`), whichever activity starts first.
+  finished. Only a console whose start-up scrape was cut short is cleared and scraped again. One whose scrape failed
+  without a single file is tried again at each start (its error is shown the first time only), until it has files:
+  once a rescan or refresh in Sources has filled it, it counts as finished and the start-up work leaves it alone. A
+  scrape that failed partway is finished as it is; Sources can refresh it. The start-up work (add consoles, library
+  scan, download queue, store games, scrape) runs once per process (`store/boot/StartupWork.kt`), whichever activity
+  starts first.
+  - Upstream's list counts too: a console upstream adds to `consoles.json` is in the next release (the release CI
+    rebases onto upstream), and the start after that adds and scrapes it, with the rescan progress. A console upstream
+    drops stays, and one deleted in Sources stays deleted.
 - **The store's games** (`store/catalog/`, for the Retro Store; no screen uses them yet). One row per title and
   console (`store_games`) instead of one per file: `VersionGrouper` makes a game's versions from its files (discs
   summed, so FF7 USA is 3 discs and 1.38 GB; a RetroAchievements file with the same name as a GAME file is that version,
