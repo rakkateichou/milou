@@ -11,6 +11,7 @@ import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
+import com.santiifm.milou.core.covers.CoverCache
 import com.santiifm.milou.core.covers.CoverHttp
 import com.santiifm.milou.data.local.dao.LibraryDao
 import dagger.hilt.android.HiltAndroidApp
@@ -41,6 +42,7 @@ class MilouApplication : Application(), SingletonImageLoader.Factory {
 
         applicationScope.launch {
             clearStaleCache()
+            CoverCache.removeLegacy(cacheDir)
 
             // Load the native 7-zip library (blocking — must run on IO thread)
             try {
@@ -94,7 +96,7 @@ class MilouApplication : Application(), SingletonImageLoader.Factory {
             .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.2).build() }
             .diskCache {
                 DiskCache.Builder()
-                    .directory(context.cacheDir.resolve("covers").toOkioPath())
+                    .directory(CoverCache.directory(context.cacheDir).toOkioPath())
                     .maxSizeBytes(400L * 1024 * 1024)
                     .build()
             }
