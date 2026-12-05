@@ -178,12 +178,15 @@ private fun GameInfo(game: CompanionGame, onOpen: () -> Unit, modifier: Modifier
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.clickable(onClick = onOpen),
         )
+        // When everything else runs to two lines as well (a busy game, two more downloads below), the full name
+        // gives up its second line first, rather than the last line being cut off at the bottom.
         Text(
             file.name,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
         )
         Spacer(Modifier.height(8.dp))
         FlowRow(

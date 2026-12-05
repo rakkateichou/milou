@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -14,6 +15,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import com.santiifm.milou.core.naming.RomFlags
 import com.santiifm.milou.data.local.dao.BrowseRow
 import com.santiifm.milou.data.local.entity.DownloadableFileEntity
 import com.santiifm.milou.data.model.DownloadItemModel
@@ -26,6 +30,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** The companion's pages at the size of the Thor's bottom screen, with fake actions. */
 @RunWith(RobolectricTestRunner::class)
@@ -159,6 +164,39 @@ class CompanionContentTest {
         show(CompanionUi(page = CompanionPage.BROWSE, game = CompanionGame(snakes, download), queue = listOf(download)))
         rule.onNodeWithText("Hold to stop").assertIsDisplayed()
         rule.onNodeWithText("62%").assertIsDisplayed() // the cover's badge
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "w538dp-h444dp-land") // the Thor's bottom screen, less the system's strip under it
+    fun `a busy game with every line full still shows its last line above the buttons`() {
+        val long = GameFacts(
+            DownloadableFileEntity(
+                id = 9,
+                name = "Legend of the Mystical Ninja Starring Goemon - Fushigi no Karakuri Jishin " +
+                    "(Japan, Europe, Australia) (En,Fr,De,Es,It,Nl,Sv,Da) (Disc 2) (Rev 2) (Beta) (Unl)",
+                fileName = "goemon.zip", consoleId = "gba", downloadUrl = "", fileSize = 10_000, fileExtension = ".zip",
+                displayTitle = "Legend of the Mystical Ninja Starring Goemon - Fushigi no Karakuri Jishin",
+                regions = "|Japan|Europe|Australia|", languages = "|En|Fr|De|Es|It|Nl|Sv|Da|", disc = 2,
+                flags = RomFlags.BETA or RomFlags.UNLICENSED or RomFlags.ALT or RomFlags.RERELEASE,
+            ),
+            "Game Boy Advance", inLibrary = false, targetHint = "ROMs/gba/ — zip kept as is (emulators read it)",
+            otherVersions = 4, loaded = true,
+        )
+        val others = listOf(
+            DownloadItemModel("Worms (World)", "Worms.zip", 1.2f, 0.3f, 10_000, 3_000, DownloadStatus.DOWNLOADING),
+            DownloadItemModel("Mice (World)", "Mice.zip", 0f, 0f, 10_000, 0, DownloadStatus.FAILED),
+            DownloadItemModel("Owls (World)", "Owls.zip", 0f, 0f, 10_000, 0, DownloadStatus.FAILED),
+        )
+        show(CompanionUi(page = CompanionPage.BROWSE, game = CompanionGame(long, downloading(long)), queue = others))
+
+        val title = rule.onNodeWithText(long.file.displayTitle).getUnclippedBoundsInRoot()
+        val oneLine = rule.onNodeWithText("Installs to: ${long.targetHint}").getUnclippedBoundsInRoot()
+        val last = rule.onNodeWithText("+4 other versions").getUnclippedBoundsInRoot()
+        val buttons = rule.onNodeWithText("Details ›").getUnclippedBoundsInRoot()
+        assertTrue("the title keeps its two lines", title.height > oneLine.height * 3)
+        assertEquals("+4 other versions isn't cut", oneLine.height, last.height)
+        assertTrue("…and it ends above the buttons", last.bottom <= buttons.top - 10.dp)
     }
 
     @Test
