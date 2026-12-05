@@ -33,11 +33,13 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyPress
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.santiifm.milou.core.browse.FilterSpec
+import com.santiifm.milou.core.browse.SortField
 import com.santiifm.milou.data.local.dao.BrowseRow
 import com.santiifm.milou.data.local.entity.DownloadableFileEntity
 import com.santiifm.milou.ui.companion.CompanionReporter
@@ -225,6 +227,32 @@ class BrowseFocusStateTest {
     }
 
     @Test
+    fun `B while the new results load goes to the first of them even when that game was showing already`() {
+        show()
+        focusCard(2)
+        pressY()
+        field.performTextInput("gam") // the list already starts with Game 1
+        pressB()
+
+        resultsIn(1, 8)
+        card(1).assertIsFocused()
+    }
+
+    @Test
+    fun `Select puts the first game of the new order under the focus, though it was showing already`() {
+        show()
+        focusCard(2)
+        val bySize = all.copy(sort = SortField.SIZE, ascending = false)
+        rule.runOnIdle {
+            state = state.copy(spec = bySize)
+            focus.resultsChangedByButton(filtersOpen = false)
+        }
+        resultsIn(3, 2, 1)
+        card(3).assertIsFocused()
+        assertEquals(listOf(setOf(3L, 2L, 1L)), companion.replaced)
+    }
+
+    @Test
     fun `B with the new results in goes to the first of them, which never took the field's focus meanwhile`() {
         show()
         focusCard(2)
@@ -328,6 +356,21 @@ class BrowseFocusStateTest {
         card(2).assertIsNotFocused()
 
         pressY()
+        field.assertIsFocused()
+        card(2).assertIsNotFocused()
+        pressB()
+        card(2).assertIsFocused()
+    }
+
+    @Test
+    fun `the game come back to in touch mode doesn't take the focus from a tapped search field either`() {
+        BrowseFocus.returnTo(2)
+        show()
+        field.performClick() // a tap, no Y
+        field.assertIsFocused()
+
+        rule.runOnIdle { inputModes.requestInputMode(InputMode.Keyboard) } // the next controller key
+        rule.waitForIdle()
         field.assertIsFocused()
         card(2).assertIsNotFocused()
         pressB()
