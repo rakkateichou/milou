@@ -18,6 +18,8 @@ import java.io.OutputStream
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.net.HttpURLConnection
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import kotlin.math.abs
 import kotlin.math.pow
@@ -30,13 +32,17 @@ import kotlin.math.pow
  * The file grows in a part file ([HttpPartials]) that stays between attempts, after Stop and across a restart, so the
  * next run asks only for the rest (`Range: bytes=N-`):
  * - 206 from byte N: the rest is appended;
- * - 200 (the server ignores ranges): the whole file replaces the part;
+ * - 200 (the server ignores ranges): the whole file replaces the part, once it is clear the answer is the file. A 200
+ *   of another size is something else (a captive portal's login page, an error page sent with a 200): the part stays
+ *   and the attempt failed. A 200 of unknown size goes to a file beside the part, and replaces it only if it is the
+ *   catalog's size;
  * - 416: the part is already whole (it is the server's size), or it can't be continued and starts again.
  *
  * A body that ends before the size the server gave is a dropped connection: the next attempt continues it. A finished
- * file must match the catalog's size ([matchesCatalog]) and, when the catalog has one, its SHA-256. One that doesn't
- * (or a server whose file is another size) is deleted, and the download fails with [CheckFailed], which isn't
- * retried: the same server would send the same file.
+ * file must match the catalog's size ([matchesCatalog]) and, when the catalog has one, its SHA-256. One that doesn't is
+ * deleted, and the download fails with [CheckFailed], which isn't retried: the same server would send the same file. A
+ * server whose file is another size fails the same way before anything is downloaded; a part it can't have touched
+ * stays.
  *
  * [open] connects with `Range` from the given byte (none from 0) and returns the connection with its response code
  * read: 200, or 206 or 416 to a Range request ([DownloadHttpClient.createConnection]); anything else throws.
@@ -58,7 +64,10 @@ class RangeDownload(
         suspend fun copy(input: InputStream, output: OutputStream, offset: Long, total: Long)
     }
 
-    /** The download isn't the catalog's file. It has been deleted; downloading it again wouldn't help. */
+    /**
+     * The download isn't the catalog's file; downloading it again wouldn't help. What was downloaded has been deleted (a
+     * part from earlier attempts that the answer didn't touch stays, for a Retry).
+     */
     class CheckFailed(message: String) : Exception(message)
 
     /**
@@ -99,7 +108,15 @@ class RangeDownload(
         try {
             when (val code = connection.responseCode) {
                 HttpURLConnection.HTTP_OK -> {
-                    receive(connection, part, append = false, offset = 0, connection.contentLengthLong, expected, copier)
+                    val total = connection.contentLengthLong
+                    if (have == 0L || (total >= 0 && matchesCatalog(total, expected.size))) {
+                        receive(connection, part, append = false, offset = 0, total, expected, copier)
+                    } else if (total >= 0) {
+                        // Not an answer to the range, and not the file: the part stays, and this attempt failed.
+                        throw IOException("Not the file: ${FileSizeFormat.format(total)} came back for the rest of it")
+                    } else {
+                        replace(connection, part, expected, copier)
+                    }
                     return
                 }
                 HttpURLConnection.HTTP_PARTIAL -> {
@@ -128,27 +145,45 @@ class RangeDownload(
 
     private suspend fun receive(
         connection: HttpURLConnection,
-        part: File,
+        into: File,
         append: Boolean,
         offset: Long,
         total: Long,
         expected: Expected,
         copier: Copier,
     ) {
-        // Before downloading what can't be right: an error page, another version of the file.
+        // Before downloading what can't be right: an error page, another version of the file. The answer hasn't
+        // touched the part yet, so it stays as it is.
         if (total >= 0 && !matchesCatalog(total, expected.size)) {
-            part.delete()
             throw CheckFailed("Wrong file: the server's is ${FileSizeFormat.format(total)}, the catalog says ${FileSizeFormat.format(expected.size)}.")
         }
         connection.inputStream.use { input ->
-            BufferedOutputStream(FileOutputStream(part, append), BUFFER_SIZE).use { output ->
+            BufferedOutputStream(FileOutputStream(into, append), BUFFER_SIZE).use { output ->
                 copier.copy(input, output, offset, total)
             }
         }
         // Short of what the server said: the connection ended early (some clients just see the end of the stream).
-        val got = part.length()
+        val got = into.length()
         if (total >= 0 && got < total) {
             throw IOException("The connection closed at ${FileSizeFormat.format(got)} of ${FileSizeFormat.format(total)}")
+        }
+    }
+
+    /**
+     * A 200 of unknown size to a request for the rest of [part]: the whole file again, or a page. It goes to a file
+     * beside the part and replaces it only if it is the catalog's size.
+     */
+    private suspend fun replace(connection: HttpURLConnection, part: File, expected: Expected, copier: Copier) {
+        val replacement = File(part.path + ".new")
+        try {
+            receive(connection, replacement, append = false, offset = 0, total = -1, expected, copier)
+            val size = replacement.length()
+            if (!matchesCatalog(size, expected.size)) {
+                throw CheckFailed("Wrong size: got ${FileSizeFormat.format(size)}, the catalog says ${FileSizeFormat.format(expected.size)}. It was deleted; what was downloaded before stays.")
+            }
+            Files.move(replacement.toPath(), part.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            replacement.delete()
         }
     }
 
@@ -206,13 +241,17 @@ class RangeDownload(
          * such a size matches within the last digit shown, whichever way the listing rounded. Any other size (PS
          * Vita's list has exact ones) matches to the byte. Either way an error page or another file doesn't.
          * [listed] 0: the catalog doesn't know.
+         *
+         * The bytes don't tell "1.0 MiB" from "1 MiB", and a whole unit would let anything from 1 byte to 2 MiB pass.
+         * Listings show sizes under 10 with a decimal, so such a size is taken to have one.
          */
         fun matchesCatalog(actual: Long, listed: Long): Boolean =
             listed <= 0 || abs(actual - listed) < listedStep(listed)
 
         /**
-         * The last digit of [listed] as a listing shows it: a number from 1 to 1023 with at most 3 decimals and a
-         * unit, which gives back exactly [listed]. The coarsest such reading, or 1 byte if there is none.
+         * The last digit of [listed] as a listing shows it: a number from 1 to 1023 with at most 3 decimals (at least
+         * one below 10) and a unit, which gives back exactly [listed]. The coarsest such reading, or 1 byte if there is
+         * none.
          */
         internal fun listedStep(listed: Long): Double {
             var step = 1.0
@@ -222,7 +261,8 @@ class RangeDownload(
                 val decimals = (0..3).firstOrNull { d ->
                     FileSizeUtils.parseFileSize("${number.setScale(d, RoundingMode.HALF_UP).toPlainString()} $unit") == listed
                 } ?: continue
-                step = maxOf(step, bytes / 10.0.pow(decimals))
+                val shown = if (number < BigDecimal.TEN) maxOf(decimals, 1) else decimals
+                step = maxOf(step, bytes / 10.0.pow(shown))
             }
             return step
         }
@@ -268,8 +308,15 @@ suspend fun copyUntilStopped(
 /**
  * Milou r: where unfinished HTTP downloads wait, `http_data/<link key>/<file name>`. One folder per link, so a part is
  * only ever continued from the link it came from: two consoles' files of one name, or a link that changed, don't
- * share it. A part stays while its download is in the list (a stopped or failed one too, for Retry) and goes when it
- * has been installed, fails its checks or leaves the list; [prune] clears what no listed download owns.
+ * share it. A part stays while its download is in the list (a stopped or failed one too, for Retry, also across a
+ * restart) and goes when it has been installed, fails its checks or leaves the list; [prune] clears what no listed
+ * download owns.
+ *
+ * Whatever needs the finished file after DownloadService.installIntoLibrary returns must take it out of here first:
+ * performHttpDownloadToLibrary deletes the part right after the install, whether it succeeded or not, and the next
+ * restoreQueue prunes it once the download has left the list (a finished one leaves the saved queue). The folder is in
+ * `cacheDir`, which Android may also clear when storage runs low. An install deferred to later (the PS Vita "ready to
+ * install" queue, #26) moves the PKG to `filesDir` before installIntoLibrary returns.
  */
 class HttpPartials(private val dir: File) {
 

@@ -199,7 +199,7 @@ class RangeDownloadTest {
     // --- checks ---
 
     @Test
-    fun `a server file of another size than the catalog's fails before downloading, isn't retried, and the part goes`() = runTest {
+    fun `a server file of another size than the catalog's fails before downloading, isn't retried, and the part stays`() = runTest {
         part.writeBytes(body.copyOf(40_000))
 
         val error = runCatching { fetch(RangeDownload.Expected(body.size + 4_096L)) }.exceptionOrNull()
@@ -207,7 +207,53 @@ class RangeDownloadTest {
         assertTrue(error.toString(), error is RangeDownload.CheckFailed)
         assertEquals(1, server.requests.size)
         assertTrue("nothing was copied", copies.isEmpty())
-        assertFalse(part.exists())
+        assertArrayEquals("the answer never touched the part", body.copyOf(40_000), part.readBytes())
+    }
+
+    @Test
+    fun `a page sent with a 200 for the rest of a part leaves the part, and the next attempt asks for the rest again`() = runTest {
+        part.writeBytes(body.copyOf(40_000))
+        server.page = "<html>Log in to the hotel Wi-Fi</html>".toByteArray()
+
+        val error = runCatching { fetch() }.exceptionOrNull()
+
+        assertTrue(error.toString(), error is IOException && error !is RangeDownload.CheckFailed)
+        assertEquals("tried again, as a dropped connection is", RangeDownload.ATTEMPTS, server.requests.size)
+        assertTrue("nothing was copied", copies.isEmpty())
+        assertArrayEquals(body.copyOf(40_000), part.readBytes())
+
+        server.page = null // a Retry on another network
+        server.requests.clear()
+        fetch()
+        assertEquals(listOf<String?>("bytes=40000-"), server.requests)
+        assertArrayEquals(body, part.readBytes())
+    }
+
+    @Test
+    fun `a page of unknown size for the rest of a part doesn't replace the part`() = runTest {
+        part.writeBytes(body.copyOf(40_000))
+        server.page = "<html>Log in to the hotel Wi-Fi</html>".toByteArray()
+        server.chunked = true
+
+        val error = runCatching { fetch() }.exceptionOrNull()
+
+        assertTrue(error.toString(), error is RangeDownload.CheckFailed)
+        assertEquals(1, server.requests.size)
+        assertArrayEquals(body.copyOf(40_000), part.readBytes())
+        assertEquals("nothing is left beside it", listOf(part.name), part.parentFile!!.list()!!.toList())
+    }
+
+    @Test
+    fun `the whole file of unknown size for the rest of a part replaces it`() = runTest {
+        server.ranges = FileServer.Ranges.IGNORED
+        server.chunked = true
+        part.writeBytes(Random(1).nextBytes(40_000)) // not the file's first bytes
+
+        fetch()
+
+        assertEquals(listOf(0L to -1L), copies)
+        assertArrayEquals(body, part.readBytes())
+        assertEquals(listOf(part.name), part.parentFile!!.list()!!.toList())
     }
 
     @Test
@@ -253,6 +299,21 @@ class RangeDownloadTest {
         assertFalse("another version", RangeDownload.matchesCatalog(690_000_000, listed("650.3 MiB")))
         assertFalse("30 KB is never \"100 KB\", nor \"0.1 MB\" rounded up", RangeDownload.matchesCatalog(30_000, 100_000))
         assertTrue("the catalog doesn't know", RangeDownload.matchesCatalog(5_000, 0))
+    }
+
+    @Test
+    fun `a listed size under 10 is matched to its first decimal, even when it reads as a whole number`() {
+        val listed = { shown: String -> FileSizeUtils.parseFileSize(shown) }
+        val mib = 1L shl 20
+
+        assertEquals(mib / 10.0, RangeDownload.listedStep(listed("1.0 MiB")), 0.001)
+        assertFalse("an error page", RangeDownload.matchesCatalog(5_000, listed("1.0 MiB")))
+        assertFalse("an error page", RangeDownload.matchesCatalog(5_000, listed("1.0 GiB")))
+        assertFalse("an error page", RangeDownload.matchesCatalog(5_000, listed("1 GB")))
+        assertFalse("another file", RangeDownload.matchesCatalog(listed("2.1 MiB"), listed("3.0 MiB")))
+        assertTrue("the file, as the listing rounded it", RangeDownload.matchesCatalog(1_100_000, listed("1.0 MiB")))
+        assertTrue(RangeDownload.matchesCatalog(3_100_000, listed("3.0 MiB")))
+        assertTrue("10 and over a whole number is what was shown", RangeDownload.matchesCatalog(650 * mib + mib / 2, listed("650 MiB")))
     }
 
     @Test
@@ -335,6 +396,8 @@ private class FileServer(private val body: ByteArray) : AutoCloseable {
     @Volatile var chunked = false
     /** Every request is answered with this status. */
     @Volatile var failWith: Int? = null
+    /** Every request is answered with a 200 and this body (a captive portal's page), with its length unless [chunked]. */
+    @Volatile var page: ByteArray? = null
     /** A response is cut after this many body bytes, one entry per response while there are any. */
     val cuts: MutableList<Int> = Collections.synchronizedList(ArrayList())
     /** The Range header of each request, null when it had none. */
@@ -352,6 +415,12 @@ private class FileServer(private val body: ByteArray) : AutoCloseable {
         val range = exchange.requestHeaders.getFirst("Range")
         requests += range
         failWith?.let { exchange.sendResponseHeaders(it, -1); exchange.close(); return }
+        page?.let {
+            exchange.sendResponseHeaders(200, if (chunked) 0 else it.size.toLong())
+            exchange.responseBody.write(it)
+            exchange.close()
+            return
+        }
 
         val from = range?.let { Regex("""bytes=(\d+)-""").matchEntire(it)?.groupValues?.get(1)?.toInt() }
         val start = when {
@@ -370,9 +439,10 @@ private class FileServer(private val body: ByteArray) : AutoCloseable {
         val length = body.size - offset
         exchange.sendResponseHeaders(if (start != null) 206 else 200, if (chunked) 0 else length.toLong())
         val send = synchronized(cuts) { if (cuts.isEmpty()) length else minOf(length, cuts.removeAt(0)) }
+        // Counted before the client can have the bytes: it returns once it has them, without waiting for this handler.
+        bytesSent += send
         exchange.responseBody.write(body, offset, send)
         exchange.responseBody.flush()
-        bytesSent += send
         // Thrown out of the handler, an IOException makes the server drop the connection: the rest never comes.
         if (send < length) throw IOException("cut after $send bytes")
         exchange.close()
