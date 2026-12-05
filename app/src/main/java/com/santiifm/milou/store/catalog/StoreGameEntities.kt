@@ -21,6 +21,11 @@ import com.santiifm.milou.store.model.GameKey
     foreignKeys = [
         ForeignKey(entity = ConsoleEntity::class, parentColumns = ["id"], childColumns = ["consoleId"], onDelete = ForeignKey.CASCADE),
     ],
+    // A console's shelf and its achievements shelf, in shelf order: read from these, not sorted per query.
+    indices = [
+        Index(value = ["consoleId", "regionGroup", "titleKey"]),
+        Index(value = ["consoleId", "hasAchievements", "regionGroup", "titleKey"]),
+    ],
 )
 data class StoreGameEntity(
     val consoleId: String,
@@ -43,7 +48,14 @@ data class StoreGameEntity(
     /** Hidden versions: "+N other files". */
     val otherCount: Int,
     val hasAchievements: Boolean,
-)
+    /** 0 when [regionRank] is a region the store prefers (USA, World), 1 otherwise: the first key of shelf order. */
+    val regionGroup: Int = regionGroupOf(regionRank),
+) {
+    companion object {
+        /** USA (0) and World (1) come first on a shelf. */
+        fun regionGroupOf(regionRank: Int): Int = if (regionRank > 1) 1 else 0
+    }
+}
 
 /**
  * Milou r: the names of a store game's files, and of its versions without their disc groups (what a game folder or a

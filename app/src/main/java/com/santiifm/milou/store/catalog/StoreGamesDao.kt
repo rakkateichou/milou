@@ -68,16 +68,10 @@ interface StoreGamesDao {
     suspend fun consolePage(consoleId: String, offset: Int, limit: Int): List<StoreGameRow>
 
     /** A console's shelf: games out in the preferred regions (USA, World) first, then by title. */
-    @Query(
-        "SELECT g.*, $OWNED AS owned FROM store_games g WHERE g.consoleId = :consoleId " +
-            "ORDER BY $PREFERRED_REGION_FIRST, g.titleKey LIMIT :limit"
-    )
+    @Query(CONSOLE_SHELF)
     suspend fun consoleShelf(consoleId: String, limit: Int): List<StoreGameRow>
 
-    @Query(
-        "SELECT g.*, $OWNED AS owned FROM store_games g WHERE g.consoleId = :consoleId AND g.hasAchievements = 1 " +
-            "ORDER BY $PREFERRED_REGION_FIRST, g.titleKey LIMIT :limit"
-    )
+    @Query(ACHIEVEMENTS_SHELF)
     suspend fun achievementsShelf(consoleId: String, limit: Int): List<StoreGameRow>
 
     @Query("SELECT g.*, $OWNED AS owned FROM store_games g WHERE g.consoleId = :consoleId AND g.titleKey IN (:titleKeys)")
@@ -137,7 +131,17 @@ interface StoreGamesDao {
         const val OWNED = "EXISTS (SELECT 1 FROM store_game_keys k CROSS JOIN library_entries le " +
             "ON le.consoleId = k.consoleId AND le.nameKey = k.nameKey WHERE k.consoleId = g.consoleId AND k.titleKey = g.titleKey)"
 
-        /** USA (0) and World (1) first: the regions the store defaults to. */
-        const val PREFERRED_REGION_FIRST = "(g.regionRank > 1)"
+        /**
+         * Shelf order: USA (0) and World (1) first, the regions the store defaults to ([StoreGameEntity.regionGroup]),
+         * then by title. A shelf reads it from an index and stops at its size; sorting `regionRank > 1` instead meant a
+         * temporary sort of every game of the console for every shelf (the device took 64-84 ms for the shelves).
+         */
+        const val SHELF_ORDER = "g.regionGroup, g.titleKey"
+
+        const val CONSOLE_SHELF =
+            "SELECT g.*, $OWNED AS owned FROM store_games g WHERE g.consoleId = :consoleId ORDER BY $SHELF_ORDER LIMIT :limit"
+
+        const val ACHIEVEMENTS_SHELF = "SELECT g.*, $OWNED AS owned FROM store_games g " +
+            "WHERE g.consoleId = :consoleId AND g.hasAchievements = 1 ORDER BY $SHELF_ORDER LIMIT :limit"
     }
 }

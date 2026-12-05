@@ -57,6 +57,19 @@ class CatalogQueryPlanTest {
         assertTrue("the game's keys first, then each one in the library: $plan", keys >= 0 && library > keys)
     }
 
+    @Test
+    fun `a console's shelves are read in shelf order from an index, not sorted`() {
+        for ((sql, index) in listOf(
+            StoreGamesDao.CONSOLE_SHELF to "SEARCH g USING INDEX index_store_games_consoleId_regionGroup_titleKey (consoleId=?)",
+            StoreGamesDao.ACHIEVEMENTS_SHELF to
+                "SEARCH g USING INDEX index_store_games_consoleId_hasAchievements_regionGroup_titleKey (consoleId=? AND hasAchievements=?)",
+        )) {
+            val plan = plan(sql, GB, 20)
+            assertTrue("$sql: $plan", index in plan)
+            assertTrue("$sql: $plan", plan.none { it.startsWith("USE TEMP B-TREE") })
+        }
+    }
+
     /** The plan's lines, as SQLite 3.36+ words them ("SEARCH t", not "SEARCH TABLE t"). */
     private fun plan(sql: String, vararg args: Any?): List<String> =
         db.openHelper.readableDatabase.query(SimpleSQLiteQuery("EXPLAIN QUERY PLAN $sql", args)).use { c ->

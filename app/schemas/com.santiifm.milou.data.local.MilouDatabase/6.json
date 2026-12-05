@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 6,
-    "identityHash": "5e60054bd1547229fafd4b916a6a4806",
+    "identityHash": "8c5d50819b579c4f79c2223e414b1cda",
     "entities": [
       {
         "tableName": "manufacturers",
@@ -471,7 +471,7 @@
       },
       {
         "tableName": "store_games",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`consoleId` TEXT NOT NULL, `titleKey` TEXT NOT NULL, `title` TEXT NOT NULL, `displayTitle` TEXT NOT NULL, `defaultFileId` INTEGER NOT NULL, `defaultRegions` TEXT NOT NULL, `defaultSize` INTEGER NOT NULL, `regionRank` INTEGER NOT NULL, `versionCount` INTEGER NOT NULL, `fileCount` INTEGER NOT NULL, `otherCount` INTEGER NOT NULL, `hasAchievements` INTEGER NOT NULL, PRIMARY KEY(`consoleId`, `titleKey`), FOREIGN KEY(`consoleId`) REFERENCES `consoles`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`consoleId` TEXT NOT NULL, `titleKey` TEXT NOT NULL, `title` TEXT NOT NULL, `displayTitle` TEXT NOT NULL, `defaultFileId` INTEGER NOT NULL, `defaultRegions` TEXT NOT NULL, `defaultSize` INTEGER NOT NULL, `regionRank` INTEGER NOT NULL, `versionCount` INTEGER NOT NULL, `fileCount` INTEGER NOT NULL, `otherCount` INTEGER NOT NULL, `hasAchievements` INTEGER NOT NULL, `regionGroup` INTEGER NOT NULL, PRIMARY KEY(`consoleId`, `titleKey`), FOREIGN KEY(`consoleId`) REFERENCES `consoles`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "consoleId",
@@ -544,6 +544,12 @@
             "columnName": "hasAchievements",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "regionGroup",
+            "columnName": "regionGroup",
+            "affinity": "INTEGER",
+            "notNull": true
           }
         ],
         "primaryKey": {
@@ -553,6 +559,31 @@
             "titleKey"
           ]
         },
+        "indices": [
+          {
+            "name": "index_store_games_consoleId_regionGroup_titleKey",
+            "unique": false,
+            "columnNames": [
+              "consoleId",
+              "regionGroup",
+              "titleKey"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_store_games_consoleId_regionGroup_titleKey` ON `${TABLE_NAME}` (`consoleId`, `regionGroup`, `titleKey`)"
+          },
+          {
+            "name": "index_store_games_consoleId_hasAchievements_regionGroup_titleKey",
+            "unique": false,
+            "columnNames": [
+              "consoleId",
+              "hasAchievements",
+              "regionGroup",
+              "titleKey"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_store_games_consoleId_hasAchievements_regionGroup_titleKey` ON `${TABLE_NAME}` (`consoleId`, `hasAchievements`, `regionGroup`, `titleKey`)"
+          }
+        ],
         "foreignKeys": [
           {
             "table": "consoles",
@@ -681,7 +712,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '5e60054bd1547229fafd4b916a6a4806')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '8c5d50819b579c4f79c2223e414b1cda')"
     ]
   }
 }
