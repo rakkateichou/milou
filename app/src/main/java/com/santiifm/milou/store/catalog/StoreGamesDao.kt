@@ -99,6 +99,14 @@ interface StoreGamesDao {
     )
     suspend fun search(match: String): List<SearchCandidate>
 
+    /**
+     * Up to [limit] games whose name, display or No-Intro as search compares them, starts with a query: the names from
+     * [low] (the query) up to [high] (the query with its last character one up), read from the names' indexes. In
+     * search order: by sort key, then by console in [consoleOrder] (",id,id,"), then by title key.
+     */
+    @Query(PREFIX_MATCHES)
+    suspend fun prefixMatches(low: String, high: String, consoleOrder: String, limit: Int): List<PrefixMatch>
+
     /** Every catalog file of a game. */
     @Query(
         "SELECT $FILE_COLUMNS FROM downloadable_files WHERE consoleId = :consoleId AND nameKey IN " +
@@ -173,6 +181,15 @@ interface StoreGamesDao {
             "EXISTS (SELECT 1 FROM store_game_keys k WHERE k.consoleId = le.consoleId AND k.nameKey = le.nameKey) THEN 1 ELSE " +
             "EXISTS (SELECT 1 FROM downloadable_files df WHERE df.consoleId = le.consoleId AND df.nameKey = le.nameKey " +
             "AND (df.flags & :systemFlags) != 0) END AS matched FROM library_entries le"
+
+        /**
+         * [prefixMatches]: the first `:limit` matches are picked from the names' indexes and sorted by their keys alone,
+         * and only those are read whole, with their default file's name ([GameCatalog.search] checks the file matches).
+         */
+        const val PREFIX_MATCHES = "SELECT g.*, $OWNED AS owned, df.name AS defaultName FROM store_games g " +
+            "LEFT JOIN downloadable_files df ON df.id = g.defaultFileId WHERE g.rowid IN (SELECT s.rowid FROM store_games s " +
+            "WHERE (s.searchDisplay >= :low AND s.searchDisplay < :high) OR (s.searchTitle >= :low AND s.searchTitle < :high) " +
+            "ORDER BY s.sortKey, instr(:consoleOrder, ',' || s.consoleId || ','), s.titleKey LIMIT :limit)"
 
         const val GAMES = "SELECT g.*, $OWNED AS owned FROM store_games g WHERE g.consoleId IN (:consoleIds) AND g.titleKey IN (:titleKeys)"
     }

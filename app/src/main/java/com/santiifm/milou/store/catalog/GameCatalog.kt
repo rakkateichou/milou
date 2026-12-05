@@ -113,22 +113,52 @@ class GameCatalog @Inject constructor(private val dao: StoreGamesDao) {
     /**
      * Games whose file names match [query], one result per game however many of its files match, best first
      * ([SearchRank]: prefix, then words, then contains, then the rest), then by name. The query's words are matched as
-     * word prefixes by the catalog's full-text index ("zel oca" finds Zelda: Ocarina of Time).
+     * word prefixes by the catalog's full-text index ("zel oca" finds Zelda: Ocarina of Time). A one-letter query
+     * gives only the names that start with it: the rest would be most of the catalog (every "(USA)" for "u").
      */
     suspend fun search(query: String, limit: Int = SEARCH_LIMIT): List<Game> = io {
         val match = BrowseQuery.ftsMatch(query) ?: return@io emptyList()
         val start = SystemClock.elapsedRealtime()
+        val q = SearchRank.normalize(query)
+        val prefixOnly = q.codePointCount(0, q.length) == 1
+        (prefixMatches(q, match, limit, prefixOnly) ?: ranked(query, match, limit, prefixOnly))
+            .also { Log.d(TAG, "search \"$query\": ${it.size} in ${SystemClock.elapsedRealtime() - start} ms") }
+    }
+
+    /**
+     * The results when they are all names that start with [q] ([SearchRank.PREFIX] comes first), read from the names'
+     * indexes instead of ranking every game the full-text index finds (thousands for a letter); null when that can't
+     * tell. That is when there are [limit] such names (any number for [prefixOnly]) and the full-text index finds each
+     * one too, so they are what [ranked] gives. A query outside ASCII is left to [ranked].
+     */
+    private suspend fun prefixMatches(q: String, match: String, limit: Int, prefixOnly: Boolean): List<Game>? {
+        if (q.isEmpty() || q.any { it.code >= 0x80 }) return null
+        val consoleOrder = dao.consoleIds().sortedWith(compareBy({ shelfOrder(it) }, { it }))
+        val rows = dao.prefixMatches(q, q.dropLast(1) + (q.last() + 1), consoleOrder.joinToString(",", ",", ","), limit)
+        if (rows.size < limit && !prefixOnly) return null
+        // The full-text index finds a game through its default file, if through no other.
+        if (rows.any { it.defaultName == null || !FtsPrefixes.matches(match, it.defaultName) }) return null
+        // SQLite sorts text by code point, Kotlin by UTF-16 unit: the two differ only past U+D7FF.
+        if (rows.any { row -> row.game.sortKey.any { it >= '\uD800' } }) return null
+        return rows
+            .sortedWith(compareBy<PrefixMatch> { it.game.sortKey }.thenBy { consoleOrder.indexOf(it.game.consoleId) }.thenBy { it.game.titleKey })
+            .map { StoreGameRow(it.game, it.owned).toGame() }
+    }
+
+    /** Every game the full-text index finds, ranked; for [prefixOnly], those whose name starts with the query. */
+    private suspend fun ranked(query: String, match: String, limit: Int, prefixOnly: Boolean): List<Game> {
         val ranked = dao.search(match)
             .map { it to SearchRank.rank(query, it.displayTitle, it.title) }
+            .filter { !prefixOnly || it.second == SearchRank.PREFIX }
             .sortedWith(
                 compareBy<Pair<SearchCandidate, Int>> { it.second }
                     .thenBy { it.first.displayTitle.lowercase(Locale.ROOT) }
                     .thenBy { shelfOrder(it.first.consoleId) }
                     .thenBy { it.first.consoleId }
+                    .thenBy { it.first.titleKey }
             )
             .take(limit)
-        games(ranked.map { GameKey(it.first.consoleId, it.first.titleKey) })
-            .also { Log.d(TAG, "search \"$query\": ${it.size} in ${SystemClock.elapsedRealtime() - start} ms") }
+        return games(ranked.map { GameKey(it.first.consoleId, it.first.titleKey) })
     }
 
     /** A game's versions (the default first) and its hidden files, each marked when the library has it. */

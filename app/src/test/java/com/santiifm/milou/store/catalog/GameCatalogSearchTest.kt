@@ -12,6 +12,8 @@ import com.santiifm.milou.store.model.GameKey
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -49,6 +51,14 @@ class GameCatalogSearchTest {
                 entity(N64, "Super Mario 64 (USA).zip", 8_000_000),
                 entity(GB, "Legend of Zelda, The - Link's Awakening (USA, Europe) (Rev 2).zip", 512_000),
                 entity(GB, "Pokemon - Red Version (USA, Europe) (SGB Enhanced).zip", 1_000_000),
+                // One game on two consoles: Nintendo 64's shelf comes first.
+                entity(GB, "Tetris (World).zip", 32_000),
+                entity(N64, "Tetris (Japan).zip", 8_000_000),
+                // The full-text index has "’splosion" for this name, search "splosion": "splo" doesn't find it.
+                entity(GB, "’Splosion Man (USA).zip", 1_000_000),
+                // Kotlin puts the first before the second (UTF-16 units D83C < FF01), SQLite after (code points).
+                entity(N64, "\uD83C\uDFAE Game Controller (USA).zip", 1_000),
+                entity(N64, "\uFF01 Game Show (USA).zip", 1_000),
             )
         )
         StoreGamesBuilder(db.storeGamesDao()).rebuildStale()
@@ -89,6 +99,61 @@ class GameCatalogSearchTest {
     }
 
     @Test
+    fun `a one-letter query gives only the names that start with it`() = runBlocking {
+        assertEquals(listOf("Mario Kart 64", "Mario Tennis"), catalog.search("m").map { it.displayTitle })
+        assertEquals("not Ocarina of Time", emptyList<String>(), catalog.search("o").map { it.displayTitle })
+        assertEquals(listOf("Mario Kart 64"), catalog.search("M ", limit = 1).map { it.displayTitle })
+        // "’Splosion Man" starts with "s" for search, but the full-text index doesn't find it for "s".
+        assertEquals(listOf("Super Mario 64"), catalog.search("s").map { it.displayTitle })
+    }
+
+    @Test
+    fun `names that start with the query come from their index, as ranking every match gives them`() = runBlocking {
+        val counting = CountingSearch(db.storeGamesDao())
+        val fast = GameCatalog(counting)
+        val ranked = GameCatalog(RankEverything(db.storeGamesDao()))
+        for (query in listOf("m", "s", "t", "mario", "mario k", "legend", "legend of", "the", "zel", "zelda o", "tetris", "pok", "sgb", "splosion", "64", "game")) {
+            for (limit in listOf(1, 2, 3, 100)) {
+                assertEquals("\"$query\", $limit", ranked.search(query, limit).map { it.key }, fast.search(query, limit).map { it.key })
+            }
+        }
+
+        counting.searches = 0
+        assertEquals(2, fast.search("mario", limit = 2).size)
+        assertEquals(listOf("The Legend of Zelda - Link's Awakening"), fast.search("legend", limit = 1).map { it.displayTitle })
+        assertEquals(listOf(N64, GB), fast.search("tetris", limit = 2).map { it.key.consoleId })
+        assertEquals(listOf(N64), fast.search("tetris", limit = 1).map { it.key.consoleId })
+        assertEquals(2, fast.search("m").size)
+        assertEquals("the full-text index wasn't asked", 0, counting.searches)
+
+        assertEquals("fewer names than the limit start with it", 2, fast.search("tetris").size)
+        assertEquals(1, counting.searches)
+    }
+
+    @Test
+    fun `names past U+D7FF are sorted as Kotlin sorts them`() = runBlocking {
+        assertEquals(listOf("\uD83C\uDFAE Game Controller"), catalog.search("game", limit = 1).map { it.displayTitle })
+    }
+
+    @Test
+    fun `a name the full-text index doesn't find isn't found through its start either`() = runBlocking {
+        assertEquals(emptyList<String>(), catalog.search("splosion", limit = 1).map { it.displayTitle })
+        assertEquals(emptyList<String>(), catalog.search("splosion").map { it.displayTitle })
+        assertEquals(listOf("’Splosion Man"), catalog.search("man").map { it.displayTitle })
+    }
+
+    @Test
+    fun `a file name's words as the full-text index has them`() {
+        assertEquals(listOf("’splosion", "man", "usa"), FtsPrefixes.words("’Splosion Man (USA)"))
+        assertEquals(listOf("pokémon", "red", "sgb"), FtsPrefixes.words("Pokémon - Red (SGB)"))
+        assertEquals("only ASCII is put in lower case", listOf("Éclair"), FtsPrefixes.words("Éclair"))
+        assertTrue(FtsPrefixes.matches("zel* oca*", "Legend of Zelda, The - Ocarina of Time (USA)"))
+        assertTrue(FtsPrefixes.matches("rev*", "Legend of Zelda, The - Ocarina of Time (USA) (Rev 2)"))
+        assertFalse(FtsPrefixes.matches("zel* maj*", "Legend of Zelda, The - Ocarina of Time (USA)"))
+        assertFalse(FtsPrefixes.matches("splosion*", "’Splosion Man (USA)"))
+    }
+
+    @Test
     fun `search ranks`() {
         assertEquals(SearchRank.PREFIX, SearchRank.rank("mario k", "Mario Kart 64", "Mario Kart 64"))
         assertEquals(SearchRank.PREFIX, SearchRank.rank("legend", "The Legend of Zelda", "Legend of Zelda, The"))
@@ -100,4 +165,17 @@ class GameCatalogSearchTest {
     }
 
     private fun console(id: String, name: String) = ConsoleEntity(id, name, id.substringBefore('_'), "[]")
+
+    /** The store's database, counting the full-text searches. */
+    private class CountingSearch(private val real: StoreGamesDao) : StoreGamesDao by real {
+        var searches = 0
+
+        override suspend fun search(match: String): List<SearchCandidate> = real.search(match).also { searches++ }
+    }
+
+    /** The store's database as if no name could be checked against the full-text index: every search ranks every match. */
+    private class RankEverything(private val real: StoreGamesDao) : StoreGamesDao by real {
+        override suspend fun prefixMatches(low: String, high: String, consoleOrder: String, limit: Int): List<PrefixMatch> =
+            real.prefixMatches(low, high, consoleOrder, limit).map { it.copy(defaultName = null) }
+    }
 }

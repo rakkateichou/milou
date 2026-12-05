@@ -100,6 +100,17 @@ class CatalogQueryPlanTest {
     }
 
     @Test
+    fun `the names that start with a query are read from the names' indexes`() {
+        val plan = plan(StoreGamesDao.PREFIX_MATCHES, "a", "b", ",$GB,", 100)
+
+        for (name in listOf("searchDisplay", "searchTitle")) {
+            val range = "SEARCH s USING (COVERING )?INDEX index_store_games_$name \\($name>\\? AND $name<\\?\\)"
+            assertTrue("$plan", plan.any { it.matches(Regex(range)) })
+        }
+        assertTrue("$plan", plan.none { it.startsWith("SCAN s") || it.startsWith("SCAN g") || it.startsWith("SCAN df") })
+    }
+
+    @Test
     fun `a list of games of several consoles is looked up by key`() {
         val sql = StoreGamesDao.GAMES.replace(":consoleIds", "?, ?").replace(":titleKeys", "?, ?, ?")
         val plan = plan(sql, GB, "sony_playstation", "wario land", "alleyway", "final fantasy vii")
