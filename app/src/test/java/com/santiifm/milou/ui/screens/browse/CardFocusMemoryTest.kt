@@ -54,6 +54,55 @@ class CardFocusMemoryTest {
     }
 
     @Test
+    fun `a loss to touch mode is remembered once, a loss to the D-pad isn't`() {
+        val cards = CardFocusMemory()
+        cards.onFocusChanged(5, true)
+        cards.onFocusChanged(5, false, touchMode = false)
+        assertNull("the D-pad moved on", cards.restoreId)
+
+        cards.onFocusChanged(5, true)
+        cards.onFocusChanged(5, false, touchMode = true)
+        assertEquals(5L, cards.restoreId)
+        assertEquals(5L, cards.takeRestore())
+        assertNull("only once", cards.takeRestore())
+    }
+
+    @Test
+    fun `another card's attach report in touch mode isn't a loss`() {
+        val cards = CardFocusMemory()
+        cards.onFocusChanged(5, true)
+        cards.onFocusChanged(9, false, touchMode = true)
+        assertNull(cards.restoreId)
+    }
+
+    @Test
+    fun `what clears the card to give back`() {
+        val cards = CardFocusMemory()
+        fun lose() {
+            cards.onFocusChanged(5, true)
+            cards.onFocusChanged(5, false, touchMode = true)
+            assertEquals(5L, cards.restoreId)
+        }
+        lose()
+        cards.clearRestore() // the search field, the filter panel, L1/R1/Select
+        assertNull(cards.restoreId)
+        lose()
+        cards.resultsReplaced()
+        assertNull(cards.restoreId)
+        lose()
+        cards.onFocusChanged(7, true) // the focus is on a card again
+        assertNull(cards.restoreId)
+
+        val requester = FocusRequester()
+        cards.attach(5, requester)
+        lose()
+        cards.detach(5, FocusRequester()) // another card's requester: still composed
+        assertEquals(5L, cards.restoreId)
+        cards.detach(5, requester) // gone: nothing to give back
+        assertNull(cards.restoreId)
+    }
+
+    @Test
     fun `search exit`() {
         // Y by accident (nothing typed) goes back to the card, whatever the rest says.
         assertEquals(SearchExit.LAST_CARD, searchExit(specChanged = false, loading = false, hasRows = true, lastCardComposed = true))

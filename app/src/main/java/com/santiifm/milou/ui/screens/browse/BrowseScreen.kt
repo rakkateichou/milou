@@ -121,11 +121,16 @@ fun BrowseScreen(
     val scope = rememberCoroutineScope()
     val inputModes = LocalInputModeManager.current
     val cards = remember { CardFocusMemory() }
-    val onCardFocus: (BrowseRow, Boolean) -> Unit = { row, focused -> cards.onFocusChanged(row.file.id, focused) }
+    val onCardFocus: (BrowseRow, Boolean) -> Unit = { row, focused ->
+        cards.onFocusChanged(row.file.id, focused, touchMode = inputModes.inputMode == InputMode.Touch)
+    }
     // L1/R1/Select replace the results under the focused game: focus moves to the new first game once it loads.
     var focusFirstPending by remember { mutableStateOf(false) }
     var firstFocusGen by remember { mutableIntStateOf(0) }
-    val resultsChangedByButton: () -> Unit = { if (!showFilters) focusFirstPending = true }
+    val resultsChangedByButton: () -> Unit = {
+        cards.clearRestore()
+        if (!showFilters) focusFirstPending = true
+    }
 
     // The search field: B, Search/Enter and Back leave it for the results. Without a new search that's the game
     // focused before (Y pressed by accident), otherwise the first result, once it has loaded.
@@ -172,6 +177,7 @@ fun BrowseScreen(
         when (code) {
             AndroidKeyEvent.KEYCODE_BUTTON_X -> { showFilters = !showFilters; true }
             AndroidKeyEvent.KEYCODE_BUTTON_Y -> {
+                cards.clearRestore() // now, before the switch to keyboard mode could give a card the focus back
                 try { searchFocus.requestFocus() } catch (_: Exception) {}
                 keyboard?.show()
                 true
@@ -186,13 +192,19 @@ fun BrowseScreen(
     BackHandler(enabled = showFilters) { showFilters = false }
     // Back (gesture, a keyboard's Esc) with the on-screen keyboard closed leaves the search field, not the app.
     BackHandler(enabled = searchFocused && !showFilters) { leaveSearch() }
-    // Focus back on the filter button when the panel closes, so the D-pad doesn't start over in the rail.
     val inputMode = inputModes.inputMode
+    // A card that lost the focus to touch mode (say, a tap on the second screen) gets it back with the next D-pad
+    // press. Before the filter panel's own effect, so the panel's first chip still wins when X opened it.
+    LaunchedEffect(inputMode) {
+        if (inputMode == InputMode.Keyboard) cards.takeRestore()?.let { cards.focus(it) }
+    }
+    // Focus back on the filter button when the panel closes, so the D-pad doesn't start over in the rail.
     var panelWasOpen by remember { mutableStateOf(false) }
     LaunchedEffect(showFilters) {
         if (showFilters) {
             panelWasOpen = true
             BrowseFocus.focusTakenElsewhere()
+            cards.clearRestore()
         } else if (panelWasOpen && inputMode == InputMode.Keyboard) {
             try { filterButtonFocus.requestFocus() } catch (_: Exception) {}
         }
@@ -220,6 +232,7 @@ fun BrowseScreen(
                             specAtSearch = viewModel.state.value.spec
                             // A first card showing up now must not pull the focus out of the field while typing.
                             BrowseFocus.focusTakenElsewhere()
+                            cards.clearRestore()
                         }
                         searchFocused = focused
                     },
