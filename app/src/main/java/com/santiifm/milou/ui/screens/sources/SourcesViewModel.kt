@@ -90,8 +90,37 @@ class SourcesViewModel @Inject constructor(
     val selectedConsoleId: StateFlow<String?> = _selectedConsoleId.asStateFlow()
 
     fun loadDefaultSources(context: Context) {
-        // Milou r: the catalog bootstrap runs in StartupWork (once per process, and for an existing database too).
-        startupWork.start()
+        // Milou r: the catalog bootstrap runs in StartupWork (once per process, also on an existing database).
+        // Upstream's first-run scrape below is left unreachable.
+        startupWork.start(); return
+        viewModelScope.launch {
+            if (consoleRepository.isDatabaseEmpty()) {
+                rescanStateHolder.setRescanning(true)
+                try {
+                    defaultSourcesLoader.loadDefaultSourcesToDatabase(context)
+                    var totalFiles = 0; var totalTags = 0; var processedConsoles = 0
+                    val currentManufacturers = manufacturers.first()
+                    val totalConsoles = currentManufacturers.sumOf { it.consoles.size }
+                    rescanStateHolder.setProgressMessage("Starting initial scrape of $totalConsoles consoles...")
+                    for (manufacturer in currentManufacturers) {
+                        for (console in manufacturer.consoles) {
+                            processedConsoles++
+                            rescanStateHolder.setProgressMessage(
+                                "Processing console $processedConsoles/$totalConsoles: ${console.name}")
+                            val (files, tags) = databaseScrapingService.scrapeManufacturer(
+                                Manufacturer(manufacturer.id, manufacturer.name, listOf(console)),
+                                onScrapeError = { rescanStateHolder.setErrorMessage(it) }
+                            )
+                            totalFiles += files; totalTags += tags
+                        }
+                    }
+                } finally {
+                    rescanStateHolder.setRescanning(false)
+                    rescanStateHolder.clearProgressMessage()
+                    rescanStateHolder.clearTorrentFetchProgress()
+                }
+            }
+        }
     }
 
     fun rescanAllSources() {
