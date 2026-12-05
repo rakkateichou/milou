@@ -4,6 +4,10 @@ import com.google.android.filament.EntityManager
 import com.google.android.filament.IndirectLight
 import com.google.android.filament.LightManager
 import com.google.android.filament.MaterialInstance
+import com.google.android.filament.Texture
+import com.santiifm.milou.store.stage3d.kit.RoomLight
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /**
  * The set the objects stand in: the light of the room, and the furniture (planks, the back of a bay, the bottom
@@ -21,11 +25,13 @@ class StageSet(private val screen: ScreenRenderer) {
     private val materials = ArrayList<MaterialInstance>()
     private val meshes = ArrayList<GpuMesh>()
     private var ibl: IndirectLight? = null
+    private var reflections: Texture? = null
 
     /**
      * d-kit.js `LIGHT`: one warm key light from above, a little in front and to the left (CSS (-0.3, -0.78, 0.55)
      * toward the light; it travels (0.3, -0.78, -0.55) in the world), casting shadows, and a soft ambient from
-     * second-order spherical harmonics (warm from above, dark below): no environment files to ship.
+     * second-order spherical harmonics (warm from above, dark below), and what glossy faces reflect: [RoomLight]'s
+     * soft box, prefiltered into a small cubemap here (no environment files to ship).
      */
     fun light(): StageSet {
         val sun = em.create()
@@ -44,8 +50,26 @@ class StageSet(private val screen: ScreenRenderer) {
             0.00f, 0.00f, 0.00f, // L11
             0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f,
         )
-        ibl = IndirectLight.Builder().irradiance(3, sh).intensity(30_000f).build(engine).also { scene.indirectLight = it }
+        val refl = roomReflections().also { reflections = it }
+        ibl = IndirectLight.Builder().irradiance(3, sh).reflections(refl).intensity(30_000f).build(engine)
+            .also { scene.indirectLight = it }
         return this
+    }
+
+    /** [RoomLight.faces] as a prefiltered cubemap (every roughness gets its own blur in the mip chain). */
+    private fun roomReflections(): Texture {
+        val size = RoomLight.SIZE
+        val levels = Integer.numberOfTrailingZeros(size) + 1
+        val tex = Texture.Builder().width(size).height(size).levels(levels)
+            .sampler(Texture.Sampler.SAMPLER_CUBEMAP).format(Texture.InternalFormat.R11F_G11F_B10F).build(engine)
+        val faces = RoomLight.faces(size)
+        val buf = ByteBuffer.allocateDirect(faces.size * 4).order(ByteOrder.nativeOrder())
+        buf.asFloatBuffer().put(faces)
+        val faceBytes = size * size * 3 * 4
+        val offsets = IntArray(6) { it * faceBytes }
+        tex.generatePrefilterMipmap(engine, Texture.PixelBufferDescriptor(buf, Texture.Format.RGB, Texture.Type.FLOAT), offsets,
+            Texture.PrefilterOptions())
+        return tex
     }
 
     /**
@@ -114,6 +138,8 @@ class StageSet(private val screen: ScreenRenderer) {
         entities.clear(); lights.clear()
         ibl?.let { scene.indirectLight = null; engine.destroyIndirectLight(it) }
         ibl = null
+        reflections?.let { engine.destroyTexture(it) }
+        reflections = null
         materials.forEach { engine.destroyMaterialInstance(it) }
         materials.clear()
         meshes.forEach { it.destroy(engine) }

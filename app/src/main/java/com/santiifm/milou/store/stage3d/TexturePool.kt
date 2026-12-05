@@ -86,8 +86,14 @@ class TexturePool<K : Any, T : Any>(
     }
 }
 
-/** What a print is (d-kit.js: the cover, its grey download copy, the spine, a medium's label...). */
-enum class PrintKind { COVER, COVER_GREY, SPINE, LABEL, BACK, SHADOW }
+/**
+ * What a print is (d-kit.js: the cover, its grey download copy, the spine, a medium's label...). A game's own: COVER,
+ * COVER_GREY, SPINE, BACK, LABEL (a disc's or the UMD's label, a card's face), LABEL_GREY (a card's face as it shows
+ * while downloading), LID (the inside of the lid). Shared by every game of a format ([PrintKey.gameId] starting with
+ * "kit:"): FLOOR (a tray's floor), DATA (a disc's data side), HINGE (a jewel case's hinge strip), MEDIUM_BACK (a
+ * card's back), SHADOW (the lifted medium's shadow on the floor).
+ */
+enum class PrintKind { COVER, COVER_GREY, SPINE, LABEL, BACK, SHADOW, LABEL_GREY, LID, FLOOR, DATA, HINGE, MEDIUM_BACK }
 
 /** A print's key in the [TexturePool]: a game's print of a kind at a size [tier] (0 shelf, 1 page and turntable). */
 data class PrintKey(val gameId: String, val kind: PrintKind, val tier: Int = 0)

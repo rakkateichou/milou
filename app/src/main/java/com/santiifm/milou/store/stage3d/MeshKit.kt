@@ -1,5 +1,6 @@
 package com.santiifm.milou.store.stage3d
 
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -122,25 +123,68 @@ class MeshData {
      * The side walls of an [outline] (dp, clockwise on screen, in a [w] x [h] face centred on the origin) between
      * [zBack] and [zFront]. [inward]: the walls face into the outline (the inside of a tray). A straight wall on the
      * outline's left edge goes to [spineGroup] when that is not -1, with the spine print's UVs: u from the back to the
-     * front, v from the top to the bottom of the face.
+     * front, v from the top to the bottom of the face; one on the right edge to [sideGroup] (a jewel case's second
+     * printed side), its print reading from the front to the back. [colorOf] shades a wall from its front edge to its
+     * back edge (vertex colours), by the outline edge it stands on.
      */
     fun walls(
         outline: List<P2>, w: Float, h: Float, zBack: Float, zFront: Float, group: Int,
         inward: Boolean = false, spineGroup: Int = -1, color: FloatArray = WHITE,
+        sideGroup: Int = -1, colorOf: ((P2, P2) -> Pair<FloatArray, FloatArray>)? = null,
     ) {
         val minX = outline.minOf { it.x }
+        val maxX = outline.maxOf { it.x }
         for (i in outline.indices) {
             val a = outline[i]; val b = outline[(i + 1) % outline.size]
             val pa = world(a, w, h); val pb = world(b, w, h)
             val spine = spineGroup >= 0 && !inward && a.x - minX < 1e-3f && b.x - minX < 1e-3f && b.y < a.y
-            val g = if (spine) spineGroup else group
-            if (inward) quad(g, pa.at(zFront), pb.at(zFront), pb.at(zBack), pa.at(zBack), 0f, 0f, 0f, 0f, color)
-            else quad(g, pb.at(zFront), pa.at(zFront), pa.at(zBack), pb.at(zBack), 0f, 0f, 0f, 0f, color)
-            if (spine) {
+            val side = sideGroup >= 0 && !inward && maxX - a.x < 1e-3f && maxX - b.x < 1e-3f && b.y > a.y
+            val g = if (spine) spineGroup else if (side) sideGroup else group
+            // The colour may shade from the front edge to the back one (colorOf: front, back); a print is never tinted.
+            val (cf, cb) = if (spine || side) WHITE to WHITE else colorOf?.invoke(a, b) ?: (color to color)
+            if (inward) quad(g, pa.at(zFront), pb.at(zFront), pb.at(zBack), pa.at(zBack), 0f, 0f, 0f, 0f, cf, cb)
+            else quad(g, pb.at(zFront), pa.at(zFront), pa.at(zBack), pb.at(zBack), 0f, 0f, 0f, 0f, cf, cb)
+            if (spine || side) {
                 val ys = floatArrayOf(b.y, a.y, a.y, b.y)
                 val zs = floatArrayOf(zFront, zFront, zBack, zBack)
-                setUvs(4) { k -> val j = k - (vertexCount - 4); (zs[j] - zBack) / (zFront - zBack) to ys[j] / h }
+                // The spine (left) reads from the back to the front, the right side from the front to the back: each
+                // as seen from its own side, top to bottom.
+                setUvs(4) { k ->
+                    val j = k - (vertexCount - 4)
+                    val u = (zs[j] - zBack) / (zFront - zBack)
+                    (if (spine) u else 1f - u) to ys[j] / h
+                }
             }
+        }
+    }
+
+    /**
+     * A flat sheet at depth [z] between two outlines matched point for point ([inner] inside [outer], both clockwise
+     * on screen, in a [w] x [h] face centred on the origin): a face with a hole, such as the UMD's back around its
+     * window. Facing the viewer ([front]) or away; planar UVs over the face (mirrored when facing away, as [cap]);
+     * the colour of each point from [shade] (outline coordinates).
+     */
+    fun sheet(
+        group: Int, outer: List<P2>, inner: List<P2>, w: Float, h: Float, z: Float, front: Boolean,
+        shade: (P2) -> FloatArray = { WHITE },
+    ) {
+        require(outer.size == inner.size) { "sheet outlines differ: ${outer.size} vs ${inner.size}" }
+        val n = if (front) V3(0f, 0f, 1f) else V3(0f, 0f, -1f)
+        val t = if (front) V3(1f, 0f, 0f) else V3(-1f, 0f, 0f)
+        TangentFrame.pack(t, n.cross(t), n, q)
+        fun put(p: P2) {
+            val u = p.x / w
+            vertex(world(p, w, h).at(z), if (front) u else 1f - u, p.y / h, shade(p))
+        }
+        for (i in outer.indices) {
+            val j = (i + 1) % outer.size
+            if (abs(outer[i].x - outer[j].x) + abs(outer[i].y - outer[j].y) < 1e-5f &&
+                abs(inner[i].x - inner[j].x) + abs(inner[i].y - inner[j].y) < 1e-5f) continue
+            val base = vertexCount
+            put(outer[i]); put(outer[j]); put(inner[j]); put(inner[i])
+            // The quad runs clockwise on screen: reversed for a face toward the viewer (as [band]).
+            if (front) { idx[group].add(base, base + 2, base + 1); idx[group].add(base, base + 3, base + 2) }
+            else { idx[group].add(base, base + 1, base + 2); idx[group].add(base, base + 2, base + 3) }
         }
     }
 

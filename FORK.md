@@ -133,17 +133,28 @@ it finds them and asks.
 
 ### Retro Store 3D kit (in progress)
 
-`store/stage3d/` is the 3D object kit of the coming Retro Store: the mockup's d-kit.js objects (keep cases with their
-discs so far) rebuilt as Filament meshes on one shared Engine, with a CSS-stage camera (1 world unit = 1 dp at the
-stage plane, so the mockup's layout holds), frames only while something moves, and the box art, spines and disc
-labels drawn with Canvas into a shared texture pool. Filament 1.75.1 is pinned in `app/milou-r.gradle.kts`; its native
-libraries add about 17 MB to the APK (6 MB on arm64), unused by the app until the store uses the kit.
+`store/stage3d/` is the 3D object kit of the coming Retro Store: the mockup's d-kit.js objects rebuilt as Filament
+meshes on one shared Engine, with a CSS-stage camera (1 world unit = 1 dp at the stage plane, so the mockup's layout
+holds), frames only while something moves, and the box art, spines, backs and labels drawn with Canvas into a shared
+texture pool. Filament 1.75.1 is pinned in `app/milou-r.gradle.kts`; its native libraries add about 17 MB to the APK
+(6 MB on arm64), unused by the app until the store uses the kit.
+
+The cases (`store/stage3d/kit/`): jewel cases with a CD (PS1, Dreamcast's GD-ROM, Sega CD), keep cases with a disc
+(PS2, GameCube's mini disc, generic), the PSP case with its UMD (the disc turns behind the back window), DS and 3DS
+cases with their game card, and the PS Vita case and card (size and colour from research/vita.md, unverified). An
+object builds its inside, its back print and its medium the first time it opens or turns round. The effects are
+geometry and vertex colours, no custom shaders: the download fill splits the cover (and a card's label) at the
+progress line with an accent edge, the spine's veil, the progress ring on the medium (one mesh, two index ranges),
+the focus ring, the contact shadow and the lifted medium's shadow on the tray floor, and a small prefiltered cubemap
+of a soft box for the gloss. The back prints only the facts the data has. `store/meta/CoverColors.kt` reads a
+cover's vivid and average colours (as the mockup's scripts/images.py) and keeps them in `cover-colors.tsv` in the
+app's files dir, so there is no database change.
 
 The dev build has a kit viewer (no launcher entry): `adb shell am start -n
 com.santiifm.milou.dev/com.santiifm.milou.store.stage3d.KitViewerActivity`. The top screen shows the mockup's PSP shelf
-(for a 1:1 overlay with its screenshot) and a plank of five disc cases; the bottom screen the turntable (drag it) and
-the controls. Controller: D-pad left/right selects, A focuses and opens, B closes, X spine, Y steps a download, L1/R1
-turn the turntable.
+(for a 1:1 overlay with its screenshot) and a plank with one game of every other case format; the bottom screen the
+turntable (drag it) and the controls. Controller: D-pad left/right selects, A focuses and opens, B closes, X spine,
+Y steps a download, L1/R1 turn the turntable.
 
 ### Database
 

@@ -58,18 +58,21 @@ class Store3dCore private constructor(val engine: Engine) {
     /** Material variants the archive didn't have, which fell back to a simpler one (the viewer lists them). */
     val missingVariants = LinkedHashSet<String>()
 
-    /** The surface finishes of the kit's objects. */
-    enum class Finish {
+    /** The surface finishes of the kit's objects: how metallic and how rough (Filament's PBR inputs). */
+    enum class Finish(val metallic: Float, val roughness: Float) {
         /** Paper labels and prints. */
-        MATTE_PRINT,
-        /** A print under a clear plastic sleeve (keep case covers and spines): clear coat. */
-        GLOSSY_SLEEVE,
+        MATTE_PRINT(0f, 0.62f),
+        /** A print under a clear plastic sleeve (keep case covers and spines): clear coat over the paper. */
+        GLOSSY_SLEEVE(0f, 0.45f),
         /** Shell plastic. */
-        PLASTIC,
-        /** A disc's data side: metallic, nearly a mirror. */
-        DISC_DATA,
+        PLASTIC(0f, 0.38f),
+        /**
+         * A disc's data side: its print is the coloured sheen (d-kit.css `.d3-ddat`), so only part metal and smooth:
+         * all metal would show the dark room it reflects instead of the sheen, with the soft box's highlight on top.
+         */
+        DISC_DATA(0.35f, 0.24f),
         /** Unlit and blended: contact shadows, focus rings, veils. */
-        UNLIT_FADE,
+        UNLIT_FADE(0f, 1f),
     }
 
     /**
@@ -89,15 +92,8 @@ class Store3dCore private constructor(val engine: Engine) {
         mi.setParameter("baseColorFactor", rgba[0], rgba[1], rgba[2], rgba[3])
         if (texture != null) mi.setParameter("baseColorMap", texture, printSampler)
         if (finish != Finish.UNLIT_FADE) {
-            val (metal, rough) = when (finish) {
-                Finish.MATTE_PRINT -> 0f to 0.62f
-                Finish.GLOSSY_SLEEVE -> 0f to 0.45f // the paper insert under the sleeve
-                Finish.PLASTIC -> 0f to 0.38f
-                Finish.DISC_DATA -> 1f to 0.16f
-                Finish.UNLIT_FADE -> 0f to 1f
-            }
-            mi.setParameter("metallicFactor", metal)
-            mi.setParameter("roughnessFactor", rough)
+            mi.setParameter("metallicFactor", finish.metallic)
+            mi.setParameter("roughnessFactor", finish.roughness)
             mi.setParameter("reflectance", 0.5f)
             if (finish == Finish.GLOSSY_SLEEVE) {
                 mi.setParameter("clearCoatFactor", 1f) // the clear plastic sleeve over the print

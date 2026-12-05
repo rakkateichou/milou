@@ -95,8 +95,15 @@ object ProgressFill {
     fun lineY(h: Float, progress: Float): Float = h * (1f - progress.coerceIn(0f, 1f))
 
     /** (grey part above the line, colour part below it) of a convex [outline] [h] tall. */
-    fun split(outline: List<P2>, h: Float, progress: Float): Pair<List<P2>, List<P2>> {
-        val y = lineY(h, progress)
-        return Outline.clipAtY(outline, y, keepAbove = true) to Outline.clipAtY(outline, y, keepAbove = false)
-    }
+    fun split(outline: List<P2>, h: Float, progress: Float): Pair<List<P2>, List<P2>> = splitAt(outline, lineY(h, progress))
+
+    /**
+     * Where the fill line is when only a part of the face fills: a print [top] .. [top] + [h] (a game card's label
+     * on the card's face, a jewel case's insert under its clear lid) at [progress].
+     */
+    fun lineY(top: Float, h: Float, progress: Float): Float = top + lineY(h, progress)
+
+    /** (part above, part below) a horizontal line at [y] of a convex [outline]. */
+    fun splitAt(outline: List<P2>, y: Float): Pair<List<P2>, List<P2>> =
+        Outline.clipAtY(outline, y, keepAbove = true) to Outline.clipAtY(outline, y, keepAbove = false)
 }

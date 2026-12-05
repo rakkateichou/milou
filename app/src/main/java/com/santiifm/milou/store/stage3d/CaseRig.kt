@@ -26,7 +26,9 @@ data class ObjLook(
 /**
  * One frame of an object's motion, in the mockup's CSS units (dp, degrees, y down), as d-kit.js writes them into
  * its CSS variables: the pose (`--tx`..`--rz`), the lid's hinge angle, the medium (`--mx`..`--msc`), the contact
- * shadow's opacity and spread, the medium's spin angle, and the opacity of the focus rings on the front and spine.
+ * shadow's opacity and spread, the medium's spin angle, the opacity of the focus rings on the front and spine, the
+ * medium's shadow on the tray floor (`--msx`..`--mso`, from the floor's centre), and what is drawn at all: the inside
+ * of the case (`.d3-int`) and the medium (`.d3-med`).
  */
 class RigPose {
     var tx = 0f; var ty = 0f; var tz = 0f; var rx = 0f; var ry = 0f; var rz = 0f
@@ -36,6 +38,9 @@ class RigPose {
     var spin = 0f
     var ringFront = 0f; var ringSpine = 0f
     var mediumOut = false
+    var mshX = 0f; var mshY = 0f; var mshScale = 1f; var mshOpacity = 0f
+    var interior = false
+    var mediumShown = false
 }
 
 /**
@@ -76,12 +81,18 @@ class CaseRig(val format: KitFormat, val px: Float, val mz: Float = 1f) {
     private val mrx = Tween(0f); private val mry = Tween(0f); private val msc = Tween(1f / mz)
     private val so = Tween(0.9f); private val ss = Tween(1f)
     private val ringF = Tween(0f); private val ringS = Tween(0f)
+    private val mshX = Tween(0f); private val mshY = Tween(0f); private val mshS = Tween(1f); private val mshO = Tween(0f)
     private val pose = listOf(tx, ty, tz, rx, ry, rz, so, ss)
     private val medium = listOf(mx, my, mzT, mrx, mry, msc)
-    private val all = pose + lid + medium + ringF + ringS
+    private val all = pose + lid + medium + ringF + ringS + mshX + mshY + mshS + mshO
 
     // The medium is out of the case while open and until a close has put it back (d-kit.js `is-out`).
     private var outUntil = 0L
+
+    // What is drawn (d-kit.css visibility, delayed by --vI and --vM): the inside of the case from the start of an open
+    // until a close has ended; the medium from when the lid has started to swing until a close has put it back.
+    private var interiorUntil = 0L
+    private var shownFrom = Long.MAX_VALUE
 
     // The medium's spin (d-kit.js `d3spin`, 1.5 s a turn, only while it is out): running since spinStart, or
     // finishing its turn after the download ended (spinStop).
@@ -98,6 +109,7 @@ class CaseRig(val format: KitFormat, val px: Float, val mz: Float = 1f) {
     /** d-kit.js `set()` + `apply()`: the object takes [next] from [nowNanos] on ([instant]: no motion). */
     fun set(next: ObjLook, nowNanos: Long, instant: Boolean = false) {
         val prev = if (applied) look.state else null
+        val wasShown = applied && isOut(nowNanos) && nowNanos >= shownFrom
         look = next
         val open = next.state == ObjState.OPEN
         val wasOpen = prev == ObjState.OPEN
@@ -123,9 +135,18 @@ class CaseRig(val format: KitFormat, val px: Float, val mz: Float = 1f) {
             l(lid, t[6])
             m(mx, t[7]); m(my, t[8]); m(mzT, t[9]); m(mrx, t[10]); m(mry, t[11]); m(msc, t[12])
             p(so, t[13]); p(ss, t[14])
-            // The medium stays out until the close has put it back.
-            if (open) outUntil = Long.MAX_VALUE
-            else if (wasOpen) outUntil = if (tm == Timing.ZERO) 0L else nowNanos + (tm.dM + tm.tM + tm.dL) * MS
+            m(mshX, t[15]); m(mshY, t[16]); m(mshS, t[17]); m(mshO, t[18])
+            // The medium shows once the lid has started to swing (never through the closed lid) and stays out until
+            // the close has put it back; the inside shows while open and until the close has ended.
+            if (open) {
+                // An open that interrupts a close finds the medium still out: it stays drawn.
+                if (!wasOpen && !wasShown) shownFrom = nowNanos + ((tm.dL + 0.2f * tm.tL) * MS).toLong()
+                outUntil = Long.MAX_VALUE
+                interiorUntil = Long.MAX_VALUE
+            } else if (wasOpen) {
+                outUntil = if (tm == Timing.ZERO) 0L else nowNanos + (tm.dM + tm.tM + tm.dL) * MS
+                interiorUntil = if (tm == Timing.ZERO) 0L else nowNanos + tm.all * MS
+            }
         }
         // Focus rings: on the new object at once; the one that loses the focus fades out in 170 ms.
         ring(ringF, prev == ObjState.FOCUS, next.state == ObjState.FOCUS, timing, nowNanos)
@@ -155,6 +176,8 @@ class CaseRig(val format: KitFormat, val px: Float, val mz: Float = 1f) {
 
     private fun isOut(nowNanos: Long) = look.state == ObjState.OPEN || nowNanos < outUntil
 
+    private fun interiorAt(nowNanos: Long) = look.state == ObjState.OPEN || nowNanos < interiorUntil
+
     private fun spinAngle(nowNanos: Long): Float =
         if (spinStart < 0) 0f else ((maxOf(nowNanos, spinStart) - spinStart) / SPIN_TURN_NANOS * 360f) % 360f
 
@@ -168,8 +191,12 @@ class CaseRig(val format: KitFormat, val px: Float, val mz: Float = 1f) {
         out.shadowOpacity = so.value(nowNanos) * (if (look.dim) 0.8f else 1f)
         out.shadowScale = ss.value(nowNanos)
         out.ringFront = ringF.value(nowNanos); out.ringSpine = ringS.value(nowNanos)
+        out.mshX = mshX.value(nowNanos); out.mshY = mshY.value(nowNanos)
+        out.mshScale = mshS.value(nowNanos); out.mshOpacity = mshO.value(nowNanos)
         val outNow = isOut(nowNanos)
         out.mediumOut = outNow
+        out.mediumShown = outNow && nowNanos >= shownFrom
+        out.interior = interiorAt(nowNanos)
         var spinning = false
         if (!outNow) {
             spinStart = -1; stopDur = 0; out.spin = 0f
@@ -180,12 +207,14 @@ class CaseRig(val format: KitFormat, val px: Float, val mz: Float = 1f) {
             if (k >= 1f) { stopDur = 0; out.spin = 0f }
             else { out.spin = stopFrom + (360f - stopFrom) * Ease.SPIN_STOP.at(k); spinning = true }
         } else out.spin = 0f
-        return spinning || all.any { it.running(nowNanos) } || (outUntil != Long.MAX_VALUE && nowNanos < outUntil)
+        return spinning || all.any { it.running(nowNanos) } || (outUntil != Long.MAX_VALUE && nowNanos < outUntil) ||
+            (interiorUntil != Long.MAX_VALUE && nowNanos < interiorUntil) || (outNow && nowNanos < shownFrom)
     }
 
     /**
-     * d-kit.js `target()`: the pose (tx ty tz rx ry rz), the lid, the medium (x y z rx ry scale) and the shadow
-     * (opacity, spread) for the current look.
+     * d-kit.js `target()`: the pose (tx ty tz rx ry rz), the lid, the medium (x y z rx ry scale), the shadow (opacity,
+     * spread) and the medium's shadow on the floor (x, y from the floor's centre, scale, opacity; d-kit.js `apply()`)
+     * for the current look.
      */
     private fun targets(): FloatArray {
         val s = look
@@ -229,7 +258,19 @@ class CaseRig(val format: KitFormat, val px: Float, val mz: Float = 1f) {
             val k = when (format.medium) { MediumKind.CARD -> 2f; MediumKind.UMD -> 1.3f; else -> 1f }
             sc = k * s.zoom / mz
         }
-        return floatArrayOf(ptx, pty, ptz, prx, pry, prz, lidA, m[0], m[1], m[2], m[3], m[4], sc, sO, sS)
+        // The lifted medium's shadow on the tray floor: away from the light, softer and fainter the higher it is.
+        val msh = if (cart || format.medium == MediumKind.NONE) floatArrayOf(0f, 0f, 1f, 0f) else {
+            val hgt = max(0f, m[2] + d / 2 - 0.7f)
+            val up = s.state == ObjState.OPEN && hgt > d * 0.9f
+            floatArrayOf(
+                m[0] + hgt * LIGHT_X * MSH_K,
+                m[1] + hgt * LIGHT_Y * MSH_K,
+                mz * sc * (1 + hgt / 260f),
+                if (up) (0.62f - hgt / 320f).coerceIn(0.22f, 0.55f) else 0f,
+            )
+        }
+        return floatArrayOf(ptx, pty, ptz, prx, pry, prz, lidA, m[0], m[1], m[2], m[3], m[4], sc, sO, sS,
+            msh[0], msh[1], msh[2], msh[3])
     }
 
     /** d-kit.js `medRest()`: where the medium sits in the closed case (dp from the case centre, CSS axes). */
@@ -244,5 +285,11 @@ class CaseRig(val format: KitFormat, val px: Float, val mz: Float = 1f) {
         private const val MS = 1_000_000L
         const val RING_FADE_MS = 170L
         const val SPIN_TURN_NANOS = 1.5e9f
+
+        // d-kit.js LIGHT = normalize(-0.3, -0.78, 0.55): a shadow falls -L.x / L.z right and -L.y / L.z down per dp of
+        // height, times .45.
+        const val LIGHT_X = 0.3f / 0.55f
+        const val LIGHT_Y = 0.78f / 0.55f
+        const val MSH_K = 0.45f
     }
 }

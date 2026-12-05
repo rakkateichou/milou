@@ -26,6 +26,7 @@ import coil3.request.bitmapConfig
 import coil3.toBitmap
 import com.google.android.filament.Texture
 import com.google.android.filament.android.TextureHelper
+import com.santiifm.milou.store.stage3d.kit.CasePrints
 import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.max
@@ -113,9 +114,10 @@ object PrintShop {
     /**
      * A printed spine (d-kit.css `.d3-sp`), [wPx] x [hPx] for a spine [spineWDp] dp wide: the game's colour as a
      * gradient across it, a dark band at the top with the format word, the title reading top to bottom in a condensed
-     * face, the store's mark at the foot.
+     * face, the store's mark at the foot. [jewel]: a jewel case's back insert (`.d3-sp.j`: its own type size, a
+     * shorter band).
      */
-    fun spine(title: String, band: String, tones: Tones, wPx: Int, hPx: Int, spineWDp: Float, big: Boolean): Bitmap {
+    fun spine(title: String, band: String, tones: Tones, wPx: Int, hPx: Int, spineWDp: Float, big: Boolean, jewel: Boolean = false): Bitmap {
         val bmp = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val w = wPx.toFloat(); val h = hPx.toFloat()
@@ -125,9 +127,9 @@ object PrintShop {
                 intArrayOf(tones.spine2, tones.spine, tones.spineHi, tones.spine, tones.spine2),
                 floatArrayOf(0f, 0.24f, 0.5f, 0.76f, 1f), Shader.TileMode.CLAMP)
         })
-        val em = PrintLayout.spineFont(spineWDp, big = big) * px
-        // The band: 5.2em of 78% black, the format word at .42em, upright text turned like the title.
-        val bandH = min(5.2f * em, h * 0.3f)
+        val em = PrintLayout.spineFont(spineWDp, jewel = jewel, big = big) * px
+        // The band: 5.2em (a jewel's 4.4em) of 78% black, the format word at .42em, upright text turned like the title.
+        val bandH = min((if (jewel) 4.4f else 5.2f) * em, h * 0.3f)
         c.drawRect(0f, 0f, w, bandH, Paint().apply { color = Color.argb(199, 0, 0, 0) })
         val bandPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(199, 255, 255, 255)
@@ -139,11 +141,12 @@ object PrintShop {
         // The mark at the foot: 1em, its bottom .55em above the edge.
         val mark = em
         val markTop = h - 0.55f * em - mark
-        c.drawRoundRect(RectF(w / 2 - mark / 2, markTop, w / 2 + mark / 2, markTop + mark), 0.26f * mark, 0.26f * mark, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ACCENT })
+        CasePrints.mark(c, w / 2 - mark / 2, markTop, mark)
         // The title between them (margins .7em and .5em), ellipsized.
         val tp = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
             color = Color.WHITE
             textSize = em
+            letterSpacing = 0f
             typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
             setShadowLayer(0.3f * em, 0f, 0f, Color.argb(89, 0, 0, 0))
         }
@@ -168,34 +171,58 @@ object PrintShop {
     }
 
     /**
-     * A placeholder cover for a game without box art (d-kit.js `placeholder()`): the game's colour as a gradient,
-     * the format word and the title on a dark strip.
+     * A placeholder cover for a game without box art (d-kit.js `placeholder()`, d-kit.css `.d3-ph`): the game's colour
+     * with a soft light and vignette, the format word on a black band at the top, the title on a dark strip at the
+     * bottom.
      */
     fun placeholder(title: String, band: String, tones: Tones, wPx: Int, hPx: Int): Bitmap {
         val bmp = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val w = wPx.toFloat(); val h = hPx.toFloat()
-        c.drawRect(0f, 0f, w, h, Paint().apply {
-            shader = LinearGradient(0f, 0f, w * 0.4f, h, tones.ph, tones.ph2, Shader.TileMode.CLAMP)
-        })
-        val fs = min(w * 0.15f, h * 0.13f)
+        placeholderGround(c, w, h, tones)
+        val fs = min(w * 0.15f, h * 0.13f).coerceAtLeast(3f)
+        // The band: 2.3em of 80% black, the word at .44em with .16em tracking, 1em in.
+        val bandH = 2.3f * fs
+        c.drawRect(0f, 0f, w, bandH, Paint().apply { color = Color.argb(204, 0, 0, 0) })
         val bandPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(200, 255, 255, 255); textSize = fs * 0.42f; letterSpacing = 0.14f
+            color = Color.argb(209, 255, 255, 255); textSize = fs * 0.44f; letterSpacing = 0.16f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         }
-        c.drawText(band, fs * 0.6f, fs * 1.1f, bandPaint)
+        val bfm = bandPaint.fontMetrics
+        c.drawText(TextUtils.ellipsize(band, bandPaint, w - 2 * fs * 0.44f, TextUtils.TruncateAt.END).toString(),
+            fs * 0.44f, bandH / 2 - (bfm.ascent + bfm.descent) / 2, bandPaint)
+        // The title: bold, up to 4 lines, on 50% black, padding .4em .55em .5em.
         val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE; textSize = fs; typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
         }
-        val layout = android.text.StaticLayout.Builder.obtain(title, 0, title.length, tp, (w - fs * 1.2f).toInt().coerceAtLeast(1))
-            .setMaxLines(4).setEllipsize(TextUtils.TruncateAt.END).build()
-        val stripH = layout.height + fs
-        c.drawRect(0f, h - stripH - fs * 0.6f, w, h - fs * 0.6f, Paint().apply { color = Color.argb(150, 0, 0, 0) })
+        val t = title.replace(" - ", ": ")
+        val layout = android.text.StaticLayout.Builder.obtain(t, 0, t.length, tp, (w - fs * 1.1f).toInt().coerceAtLeast(1))
+            .setLineSpacing(0f, 1.04f).setIncludePad(false).setMaxLines(4).setEllipsize(TextUtils.TruncateAt.END).build()
+        val stripH = layout.height + fs * 0.9f
+        c.drawRect(0f, h - stripH, w, h, Paint().apply { color = Color.argb(128, 0, 0, 0) })
         c.save()
-        c.translate(fs * 0.6f, h - stripH - fs * 0.1f)
+        c.translate(fs * 0.55f, h - stripH + fs * 0.4f)
         layout.draw(c)
         c.restore()
         return bmp
+    }
+
+    /**
+     * d-kit.css `.d3-ph`'s ground: linear-gradient(170deg, ph, ph2) under a soft light from the top left and a
+     * vignette, never a pattern that could read as wood.
+     */
+    fun placeholderGround(c: Canvas, w: Float, h: Float, tones: Tones) {
+        c.drawRect(0f, 0f, w, h, Paint().apply {
+            shader = LinearGradient(w * 0.41f, 0f, w * 0.59f, h, tones.ph, tones.ph2, Shader.TileMode.CLAMP)
+        })
+        c.drawRect(0f, 0f, w, h, Paint().apply {
+            shader = RadialGradient(w * 0.25f, h * 0.1f, max(w * 1.2f, h * 0.8f) * 0.62f,
+                Color.argb(51, 255, 255, 255), Color.argb(0, 255, 255, 255), Shader.TileMode.CLAMP)
+        })
+        c.drawRect(0f, 0f, w, h, Paint().apply {
+            shader = RadialGradient(w * 0.5f, h * 0.45f, max(w * 1.4f, h * 1.1f) * 0.5f,
+                intArrayOf(0, 0, Color.argb(97, 0, 0, 0)), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+        })
     }
 
     /**
@@ -203,7 +230,7 @@ object PrintShop {
      * zoomed, placed), on a silver disc, cut off at the hub, with the hub's moulded ring. Square, [sizePx] wide for
      * the whole disc ([MeshData.disc] maps it over the disc's diameter).
      */
-    fun discLabel(art: Bitmap?, format: KitFormat, tones: Tones, sizePx: Int): Bitmap {
+    fun discLabel(art: Bitmap?, format: KitFormat, tones: Tones, sizePx: Int, title: String = ""): Bitmap {
         val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val s = sizePx.toFloat()
@@ -216,23 +243,8 @@ object PrintShop {
         val rim = 1.2f * mm
         val hub = PrintLayout.hubMm(format.discMm) * mm
         val labelR = r - rim
-        c.save()
-        val ring = Path().apply {
-            addCircle(r, r, labelR, Path.Direction.CW)
-            addCircle(r, r, hub, Path.Direction.CCW)
-            fillType = Path.FillType.EVEN_ODD
-        }
-        c.clipPath(ring)
-        if (art != null) {
-            val d = 2 * labelR
-            val (left, top, k) = PrintLayout.cover(art.width.toFloat(), art.height.toFloat(), d, d, format.cropZoom, format.cropX, format.cropY).let { Triple(it[0], it[1], it[2]) }
-            c.translate(r - labelR + left, r - labelR + top)
-            c.scale(k, k)
-            c.drawBitmap(art, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
-        } else {
-            c.drawCircle(r, r, labelR, Paint().apply { color = tones.ph })
-        }
-        c.restore()
+        // The box art cropped for the format, or the round placeholder (the game's colour and its title).
+        CasePrints.roundLabel(c, art, title, format, tones, r, r, labelR, hub)
         // The hub's moulding: a light ring at .64 of the hub, a dark edge at the hub.
         val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = max(1f, 0.02f * hub) }
         c.drawCircle(r, r, hub * 0.64f, line.apply { color = Color.argb(140, 255, 255, 255) })
