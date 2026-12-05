@@ -33,6 +33,7 @@ class WindowSwapChainTest {
             log += "release $w"
             held[w] = (held[w] ?: 0) - 1
         },
+        releaseSurface = { log += "release surface $it" },
     )
 
     private fun leaked() = held.filterValues { it != 0 }
@@ -70,6 +71,27 @@ class WindowSwapChainTest {
         }
         assertEquals(emptyMap<Long, Int>(), leaked())
         assertEquals(20, log.count { it.startsWith("release") })
+    }
+
+    @Test
+    fun `a TextureView's Surface, which UiHelper leaves when detached first, is released when the screen closes`() {
+        chains.attach("texture", releaseAtClose = true)
+        chains.attach("texture", releaseAtClose = true) // resized: still in use, not released
+        assertEquals(0, log.count { it.startsWith("release surface") })
+        chains.close() // ScreenRenderer.destroy(), after UiHelper.detach()
+        assertEquals(listOf("destroy sc101", "flush", "release 101", "release surface texture"), log.takeLast(4))
+        chains.close()
+        assertEquals("once", 1, log.count { it.startsWith("release surface") })
+        assertEquals(emptyMap<Long, Int>(), leaked())
+    }
+
+    @Test
+    fun `a SurfaceView's Surface is the view's own, so closing the screen leaves it`() {
+        chains.attach("surface view")
+        chains.detach() // surfaceDestroyed
+        chains.close()
+        assertEquals(0, log.count { it.startsWith("release surface") })
+        assertEquals(emptyMap<Long, Int>(), leaked())
     }
 
     @Test

@@ -55,6 +55,7 @@ class ScreenRenderer(
         destroy = engine::destroySwapChain,
         flush = engine::flushAndWait, // the surface goes away when the callback returns
         release = NativeWindows::release,
+        releaseSurface = Surface::release,
     )
     private val animated = ArrayList<Animated>()
     private var destroyed = false
@@ -85,7 +86,8 @@ class ScreenRenderer(
         }
         uiHelper.renderCallback = object : UiHelper.RendererCallback {
             override fun onNativeWindowChanged(surface: Surface) {
-                swapChains.attach(surface)
+                // A TextureView's Surface is UiHelper's, which destroy() detaches before the view goes: released there.
+                swapChains.attach(surface, releaseAtClose = target is TextureView)
                 target.display?.let { displayHelper.attach(renderer, it) }
                 clock.invalidate(this@ScreenRenderer)
             }
@@ -163,7 +165,7 @@ class ScreenRenderer(
         animated.clear()
         uiHelper.detach()
         displayHelper.detach()
-        swapChains.detach()
+        swapChains.close()
         engine.destroyRenderer(renderer)
         engine.destroyView(view)
         engine.destroyScene(scene)

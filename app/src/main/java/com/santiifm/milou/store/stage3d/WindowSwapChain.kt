@@ -15,6 +15,11 @@ package com.santiifm.milou.store.stage3d
  * too ([flush]: queued commands may still use the window), and only then gives the reference back ([release]), as
  * 1.81.0 does inside Filament. Generic so that the order is tested on the JVM, where Filament never loads.
  *
+ * It also releases, at [close], a surface nothing else would ([releaseSurface]): the Surface UiHelper makes for a
+ * TextureView, which UiHelper releases only when the TextureView's SurfaceTexture goes while it still listens. A
+ * screen closed before its view goes detaches UiHelper first, and that Surface (with a fence) waited for the garbage
+ * collector.
+ *
  * Main thread only, like the Engine.
  */
 class WindowSwapChain<W : Any, S : Any>(
@@ -23,16 +28,22 @@ class WindowSwapChain<W : Any, S : Any>(
     private val destroy: (S) -> Unit,
     private val flush: () -> Unit,
     private val release: (window: Long) -> Unit,
+    private val releaseSurface: (W) -> Unit = {},
 ) {
     private var window = 0L
+    private var releaseAtClose: W? = null
 
     /** The SwapChain while there is one. */
     var current: S? = null
         private set
 
-    /** Makes a SwapChain for [surface] (in place of the one there was, which goes first). */
-    fun attach(surface: W): S {
+    /**
+     * Makes a SwapChain for [surface] (in place of the one there was, which goes first). With [releaseAtClose],
+     * [close] releases the surface too: for one this side has to (releasing a released one again does nothing).
+     */
+    fun attach(surface: W, releaseAtClose: Boolean = false): S {
         detach()
+        this.releaseAtClose = if (releaseAtClose) surface else null
         val w = acquire(surface)
         require(w != 0L) { "no native window for $surface" }
         val sc = try {
@@ -57,5 +68,14 @@ class WindowSwapChain<W : Any, S : Any>(
         destroy(sc)
         flush()
         release(w)
+    }
+
+    /** The screen is done: [detach], then release the surface [attach] was asked to. */
+    fun close() {
+        detach()
+        releaseAtClose?.let {
+            releaseAtClose = null
+            releaseSurface(it)
+        }
     }
 }
