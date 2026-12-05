@@ -1,0 +1,43 @@
+// Milou r: the fork's own build settings, applied by one line at the end of app/build.gradle.kts so the fork's hunks in
+// upstream's build file stay small (the release CI rebases the fork onto upstream in every run). New dependencies go
+// here with literal coordinates; gradle/libs.versions.toml is upstream's.
+//
+// A script plugin doesn't see the Android or KSP plugin classes (they live in the build script's class loader), so
+// their extensions are configured through withGroovyBuilder.
+
+// The app's name, strings.xml's app_name: the dev build is called "<it> dev", so renaming the app renames both.
+val appName: String = providers.fileContents(layout.projectDirectory.file("src/main/res/values/strings.xml"))
+    .asText.get()
+    .let { Regex("""<string name="app_name">([^<]+)</string>""").find(it) }
+    ?.groupValues?.get(1)
+    ?: error("no app_name in src/main/res/values/strings.xml")
+
+extensions.getByName("android").withGroovyBuilder {
+    "buildFeatures" { setProperty("resValues", true) } // off by default since AGP 9
+    "buildTypes" {
+        "getByName"("debug") {
+            // The dev build installs next to the release (com.santiifm.milou), with its own data and launcher entry.
+            setProperty("applicationIdSuffix", ".dev")
+            // Takes the place of strings.xml's app_name in debug builds only.
+            "resValue"("string", "app_name", "$appName dev")
+        }
+    }
+    // MigrationTestHelper reads the exported schemas from the assets. Robolectric only sees the app's own assets (the
+    // unit tests have none of their own), so the debug build carries the schemas; the release doesn't.
+    "sourceSets" {
+        "getByName"("debug") {
+            getProperty("assets").withGroovyBuilder { "srcDir"("schemas") }
+        }
+    }
+}
+
+// Room writes each version's schema to schemas/<database class>/<version>.json when it compiles; the migration tests
+// start from them. The debug assets are merged after that, so the tests see the schema of the code they test.
+extensions.getByName("ksp").withGroovyBuilder {
+    "arg"("room.schemaLocation", "$projectDir/schemas")
+}
+tasks.matching { it.name == "mergeDebugAssets" }.configureEach { mustRunAfter("kspDebugKotlin") }
+
+dependencies {
+    "testImplementation"("androidx.room:room-testing:2.8.4")
+}

@@ -18,13 +18,38 @@ Obtainium on the device follows these releases.
 
 - If the fork's commits no longer rebase cleanly, the run fails (GitHub emails about failed runs) and they need
   rebasing by hand.
-- Pull requests to `milou-r` get the unit tests and a signed APK as a workflow artifact, without a release.
+- Pull requests to `milou-r` get the unit tests and a signed APK as a workflow artifact, without a release. The APK
+  carries the latest release's number (its versionCode and versionName), and the artifact is named after it
+  (`milou-r-pr-12-r14` replaces r.14). `adb install -r -i dev.imranr.obtainium.fdroid <apk>` puts it over the
+  installed release and keeps the data and Obtainium as the installer of record (plain `adb install -r` would make
+  Obtainium's later updates ask instead of installing silently); Obtainium sees nothing new, and the next release
+  replaces it.
+  - Once a newer release is installed, an older artifact won't install (`INSTALL_FAILED_VERSION_DOWNGRADE`): re-run
+    the pull request's workflow (`gh run rerun <run id>`) to renumber it.
+  - A pull request that changes the database version gets no APK (the run says so in a warning). Installed over the
+    release, it would migrate the owner's database, and a release without that exact schema (another pull request
+    merged first, a review round changed it, its migration was renumbered) could then never open it again: Room
+    refuses at every start, until the app's data is cleared. Those pull requests are tried as the dev build (below),
+    which has its own database.
+  - Pull request runs aren't rebased onto upstream: once upstream has moved, a pull request's APK lacks the upstream
+    changes the release has, until the next release.
+- Each run also checks the Room schemas: `app/schemas` must be what is committed after the build (an entity changed
+  without a new version, or a new version's schema wasn't committed, fails the run), and a schema the latest release
+  has must not have changed. The checks are in `.github/milou-r/`, with their tests (`bash .github/milou-r/test.sh`).
 
 Secrets: `KEYSTORE` (the keystore, base64), `KEYSTORE_KEY_ALIAS`, `KEYSTORE_KEY_PASSWORD`, `KEYSTORE_STORE_PASSWORD`.
 The keystore is also kept off GitHub; without it no update can be installed over the app.
 
 Local release build: put the keystore and a `keystore.properties` (`storeFile`, `storePassword`, `keyAlias`,
 `keyPassword`) in the repository root (both are gitignored), then `./gradlew :app:assembleRelease`.
+
+Debug builds are a separate app, "Milou r dev" (`com.santiifm.milou.dev`, named after `app_name` in `strings.xml`),
+that installs next to the release with its own data, permissions and folder grants: `./gradlew :app:assembleDebug`,
+then `adb install -r app/build/outputs/apk/debug/app-debug.apk`. It doesn't check for updates (it has no release
+number, so every release would look newer).
+
+The fork's own build settings (the dev build, Room's schemas, the fork's dependencies) are in `app/milou-r.gradle.kts`,
+applied by one line at the end of `app/build.gradle.kts`.
 
 ## What the fork changes
 
@@ -67,5 +92,12 @@ it finds them and asks.
 
 ### Database
 
-Room version 3. The 2→3 migration parses every catalog row (title, regions, languages, flags, disc) and rebuilds the
+Room version 4. The 2→3 migration parses every catalog row (title, regions, languages, flags, disc) and rebuilds the
 FTS index, so the original app's database carries over.
+
+Room exports each version's schema to `app/schemas/`. The migrations are listed in `data/local/ForkSchema.kt`.
+`MigrationHarnessTest` runs them on a database made from the exported v4 schema and on the schema of the Thor's real
+database (`milou_db-4-thor.sql` in the test resources, which went through 2→3→4), and checks that the rows survive. A
+new version bumps `MilouDatabase.version`, appends its migration to `ForkMigrations.ALL` and commits the new schema.
+A released schema never changes: a change to it is a new version with its own migration (CI fails the run
+otherwise). Pull requests that add a version are tried on the device as the dev build, never over the release.
