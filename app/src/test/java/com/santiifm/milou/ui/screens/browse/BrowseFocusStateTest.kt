@@ -36,6 +36,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyPress
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.santiifm.milou.core.browse.FilterSpec
@@ -245,7 +246,7 @@ class BrowseFocusStateTest {
         val bySize = all.copy(sort = SortField.SIZE, ascending = false)
         rule.runOnIdle {
             state = state.copy(spec = bySize)
-            focus.resultsChangedByButton(filtersOpen = false)
+            focus.resultsChangedByButton(filtersOpen = false, state.spec)
         }
         resultsIn(3, 2, 1)
         card(3).assertIsFocused()
@@ -328,11 +329,24 @@ class BrowseFocusStateTest {
         show()
         focusCard(2)
         rule.runOnIdle {
-            focus.resultsChangedByButton(filtersOpen = false)
             state = state.copy(spec = state.spec.copy(consoleIds = setOf("gba")))
+            focus.resultsChangedByButton(filtersOpen = false, state.spec)
         }
         pressY()
         field.performTextInput("m")
+
+        resultsIn(7, 8)
+        field.assertIsFocused()
+    }
+
+    @Test
+    fun `R1 that leaves the filters as they are doesn't leave a first game waiting to take the field's focus`() {
+        show()
+        pressY()
+        field.performTextInput("zeldq")
+        resultsIn() // nothing found, in any console: "All" is the only one R1 can pick
+        rule.runOnIdle { focus.resultsChangedByButton(filtersOpen = false, state.spec) } // R1, the field still focused
+        field.performTextReplacement("zelda")
 
         resultsIn(7, 8)
         field.assertIsFocused()

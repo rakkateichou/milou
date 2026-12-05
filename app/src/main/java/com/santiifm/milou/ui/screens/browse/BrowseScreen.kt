@@ -141,6 +141,11 @@ fun BrowseScreen(
 
     // Shortcut buttons work wherever focus is (the activity routes them here while this screen shows).
     // L1/R1/Select replace the results under the focused game: focus moves to the new first game once it loads.
+    val byButton: (change: () -> Unit) -> Boolean = { change ->
+        change()
+        focusState.resultsChangedByButton(showFilters, viewModel.state.value.spec)
+        true
+    }
     GamepadShortcutHandler { code ->
         when (code) {
             AndroidKeyEvent.KEYCODE_BUTTON_X -> { toggleFilters(); true }
@@ -150,9 +155,9 @@ fun BrowseScreen(
                 keyboard?.show()
                 true
             }
-            AndroidKeyEvent.KEYCODE_BUTTON_L1 -> { focusState.resultsChangedByButton(showFilters); viewModel.stepConsole(-1); true }
-            AndroidKeyEvent.KEYCODE_BUTTON_R1 -> { focusState.resultsChangedByButton(showFilters); viewModel.stepConsole(1); true }
-            AndroidKeyEvent.KEYCODE_BUTTON_SELECT -> { focusState.resultsChangedByButton(showFilters); viewModel.cycleSort(); true }
+            AndroidKeyEvent.KEYCODE_BUTTON_L1 -> byButton { viewModel.stepConsole(-1) }
+            AndroidKeyEvent.KEYCODE_BUTTON_R1 -> byButton { viewModel.stepConsole(1) }
+            AndroidKeyEvent.KEYCODE_BUTTON_SELECT -> byButton { viewModel.cycleSort() }
             else -> false
         }
     }

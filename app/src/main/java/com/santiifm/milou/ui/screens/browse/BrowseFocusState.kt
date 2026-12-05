@@ -73,10 +73,17 @@ internal class BrowseFocusState(
         BrowseFocus.cancel()?.let(cards::cameBackFrom)
     }
 
-    /** L1/R1/Select are replacing the results: the new first game takes the focus once it's in, unless the filters are open. */
-    fun resultsChangedByButton(filtersOpen: Boolean) {
+    /**
+     * L1/R1/Select set the filters to [spec]: the new first game takes the focus once it's in, unless the filters are
+     * open. When [spec] is what's showing (R1 with "All" the only console left, or R1 and L1 in a row) no results
+     * are coming, and nothing may wait for them: the next search's would take the focus out of the field.
+     */
+    fun resultsChangedByButton(filtersOpen: Boolean, spec: FilterSpec) {
         cards.clearRestore()
-        if (!filtersOpen) focusFirstPending = true
+        when {
+            spec == shownRowsSpec -> focusFirstPending = false
+            !filtersOpen -> focusFirstPending = true
+        }
     }
 
     /**
