@@ -27,7 +27,7 @@ abstract class KitObject3d(
     val tones: Tones,
     /** The medium is built this many times larger (a page that zooms it gets sharp prints); the rig scales it back. */
     val mz: Float,
-) : Animated {
+) : Animated, PrintTarget<PrintKey> {
     protected val core = screen.core
     protected val engine = core.engine
     private val em = EntityManager.get()
@@ -58,7 +58,7 @@ abstract class KitObject3d(
     private val materials = ArrayList<MaterialInstance>()
     private val meshes = ArrayList<GpuMesh>()
     private val rebuilt = HashMap<Int, GpuMesh>()
-    private val held = ArrayList<PrintKey>()
+    private val holds = PrintHolds(core.prints)
 
     // What is drawn now (layer masks), so a frame only touches what changed.
     private val visible = HashMap<Int, Boolean>()
@@ -151,15 +151,15 @@ abstract class KitObject3d(
 
     /**
      * Shows a print that is in [Store3dCore.prints] under [key] (one more reference to it, released by [destroy]).
-     * Shared prints (a tray's floor, a cartridge's face...) are attached the same way.
+     * Shared prints (a tray's floor, a cartridge's face...) are attached the same way. False when the pool doesn't
+     * have it: load it through [ObjectPrints.load], which draws it.
      */
-    fun attach(key: PrintKey) {
-        if (destroyed || key in held) return
-        val tex = core.prints.peek(key) ?: return
-        core.prints.acquire(key) { error("not reached") }
-        held += key
-        map(key, tex)
-        screen.invalidate()
+    override fun attach(key: PrintKey): Boolean {
+        if (destroyed) return true
+        return holds.hold(key) { tex ->
+            map(key, tex)
+            screen.invalidate()
+        }
     }
 
     /** Puts [tex], the print [key], on its material. */
@@ -188,8 +188,7 @@ abstract class KitObject3d(
         meshes.clear()
         rebuilt.values.forEach { it.destroy(engine) }
         rebuilt.clear()
-        held.forEach { core.prints.release(it) }
-        held.clear()
+        holds.releaseAll()
         screen.invalidate()
     }
 

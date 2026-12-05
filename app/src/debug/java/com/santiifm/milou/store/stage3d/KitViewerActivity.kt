@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.util.Log
 import android.util.TypedValue
 import android.view.Display
 import android.view.Gravity
@@ -223,25 +224,22 @@ class KitViewerActivity : ComponentActivity() {
         Tones.of(item.id, item.title, c?.vivid, c?.average)
 
     private fun loadPrints(obj: KitObject3d, item: KitItem, tier: Int, full: Boolean = false) {
-        val keys = ObjectPrints.keys(item.id, obj.format, tier, full)
-        val missing = keys.filter { it !in core.prints }
-        if (missing.isEmpty()) {
-            keys.forEach(obj::attach)
-            return
-        }
-        lifecycleScope.launch {
-            val art = artOf(item).await()
-            val shot = if (missing.any { it.kind == PrintKind.BACK }) snapOf(item).await() else null
-            val drawn = withContext(Dispatchers.Default) {
-                // The prints in the cover's own colours (the object's materials get them from the next launch on).
-                val key = colorKey(item)
-                val c = if (art != null && key != null) colors.getOrPut(key) { CoverColors.of(art) } else null
-                val tones = if (c != null) tonesOf(item, c) else obj.tones
-                ObjectPrints.draw(missing, art, item.title, obj.format, tones, obj.w, obj.h, obj.d, obj.px,
-                    obj.mz, item.facts ?: BackFacts(item.title), shot)
+        // What the pool has goes on the object now; the rest once the box art is in and they are drawn.
+        ObjectPrints.load(core, obj, ObjectPrints.keys(item.id, obj.format, tier, full)) { missing, show ->
+            lifecycleScope.launch {
+                val art = artOf(item).await()
+                val shot = if (missing.any { it.kind == PrintKind.BACK }) snapOf(item).await() else null
+                val drawn = withContext(Dispatchers.Default) {
+                    // The prints in the cover's own colours (the object's materials get them from the next launch on).
+                    val key = colorKey(item)
+                    val c = if (art != null && key != null) colors.getOrPut(key) { CoverColors.of(art) } else null
+                    val tones = if (c != null) tonesOf(item, c) else obj.tones
+                    ObjectPrints.draw(missing, art, item.title, obj.format, tones, obj.w, obj.h, obj.d, obj.px,
+                        obj.mz, item.facts ?: BackFacts(item.title), shot)
+                }
+                if (obj.destroyed) drawn.values.forEach { it.recycle() }
+                else show(drawn).forEach { Log.w(TAG, "${item.id}: no print for ${it.kind} (tier ${it.tier})") }
             }
-            if (obj.destroyed) drawn.values.forEach { it.recycle() }
-            else ObjectPrints.show(core, obj, keys, drawn)
         }
     }
 
@@ -516,6 +514,8 @@ class KitViewerActivity : ComponentActivity() {
     private fun dp(v: Float) = (v * resources.displayMetrics.density).roundToInt()
 
     companion object {
+        private const val TAG = "KitViewer"
+
         // dir-d.js: the top screen, the shelf bay, objects fit in 150 x 136 on a plank 64 deep with a 14 dp lip.
         private const val W = 833f
         private const val H = 468f

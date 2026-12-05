@@ -9,10 +9,11 @@ import com.santiifm.milou.store.stage3d.kit.CasePrints
 import com.santiifm.milou.store.stage3d.kit.KitShapes
 
 /**
- * One object's prints, from box art (or none) to the GPU: [keys] says which it needs, [draw] draws the ones the
- * pool doesn't have yet (any thread: Canvas only), [show] uploads them into the shared pool and puts them on the
- * object (main thread). Both screens' objects of a game share a tier's prints; every game of a format shares the
- * prints that don't depend on the game (the tray floor, a disc's data side, a card's back...).
+ * One object's prints, from box art (or none) to the GPU: [keys] says which it needs, [load] puts on it those the
+ * shared pool has and asks for the rest, [draw] draws them (any thread: Canvas only), and [load]'s callback uploads
+ * them into the pool and puts them on the object (main thread). Both screens' objects of a game share a tier's
+ * prints; every game of a format shares the prints that don't depend on the game (the tray floor, a disc's data
+ * side, a card's back...).
  */
 object ObjectPrints {
 
@@ -84,7 +85,7 @@ object ObjectPrints {
      * Draws [keys] for an object [w] x [h] x [d] dp at [px] dp per mm (its medium built [mz] times larger); [art] null
      * gives the placeholders. The back prints only [facts] (nothing when null but the title) and [shot] (an in-game
      * screenshot) if there is one; a cartridge's sticker prints the title and [facts]' region. Returns a bitmap per
-     * key; the caller hands them to [show], which recycles them.
+     * key; the caller hands them to [load]'s callback, which recycles them.
      */
     fun draw(
         keys: List<PrintKey>,
@@ -162,22 +163,64 @@ object ObjectPrints {
     }
 
     /**
-     * Uploads [drawn] into [Store3dCore.prints] (those the pool got meanwhile from another object are dropped) and
-     * shows every print of [keys] that is in the pool on [obj]. Main thread.
+     * Loads [keys] onto [obj] (main thread). First, at once, [obj] takes every print [Store3dCore.prints] already has:
+     * the pool evicts only prints nothing holds, so no upload meanwhile (another object's) can take them while the
+     * rest are drawn, and they show without waiting for the box art (a format's shared prints too). Then [draw] gets
+     * the rest (not called when there is none): it draws them off the main thread ([ObjectPrints.draw]) and hands the
+     * bitmaps, on the main thread, to its second argument, which uploads them, puts them on [obj] and returns the keys
+     * it still couldn't show (neither drawn nor in the pool: draw those again). Every loader of the kit's objects goes
+     * through here, so no print an object wants is left out.
      */
-    fun show(core: Store3dCore, obj: KitObject3d, keys: List<PrintKey>, drawn: Map<PrintKey, Bitmap>) {
+    fun load(
+        core: Store3dCore,
+        obj: KitObject3d,
+        keys: List<PrintKey>,
+        draw: (missing: List<PrintKey>, show: (Map<PrintKey, Bitmap>) -> List<PrintKey>) -> Unit,
+    ) = load(core.prints, obj, keys, upload = { bmp ->
+        val bytes = TexturePool.bytesOf(bmp.width, bmp.height)
+        PrintShop.upload(core, bmp, recycle = true) to bytes
+    }, recycle = { it.recycle() }, draw = draw)
+
+    /** [load] over any pool (JVM tests): [upload] turns a drawn print into a texture and its bytes, [recycle] drops one. */
+    fun <K : Any, T : Any, B : Any> load(
+        pool: TexturePool<K, T>,
+        obj: PrintTarget<K>,
+        keys: List<K>,
+        upload: (B) -> Pair<T, Long>,
+        recycle: (B) -> Unit,
+        draw: (missing: List<K>, show: (Map<K, B>) -> List<K>) -> Unit,
+    ) {
+        val missing = keys.filterNot(obj::attach)
+        if (missing.isEmpty()) return
+        draw(missing) { drawn -> show(pool, obj, missing, drawn, upload, recycle) }
+    }
+
+    /**
+     * Uploads [drawn] into [pool] (one the pool got meanwhile from another object is dropped) and shows every print
+     * of [keys] on [obj]; returns those it couldn't (neither drawn nor in the pool). Main thread.
+     */
+    fun <K : Any, T : Any, B : Any> show(
+        pool: TexturePool<K, T>,
+        obj: PrintTarget<K>,
+        keys: List<K>,
+        drawn: Map<K, B>,
+        upload: (B) -> Pair<T, Long>,
+        recycle: (B) -> Unit,
+    ): List<K> {
+        val missed = ArrayList<K>()
         for (k in keys) {
             val bmp = drawn[k]
-            if (bmp != null && k !in core.prints) {
-                val bytes = TexturePool.bytesOf(bmp.width, bmp.height)
+            if (bmp != null && k !in pool) {
+                val (tex, bytes) = upload(bmp)
                 // The pool's reference covers the moment between the upload and the object's own reference.
-                core.prints.put(k, PrintShop.upload(core, bmp, recycle = true), bytes)
+                pool.put(k, tex, bytes)
                 obj.attach(k)
-                core.prints.release(k)
+                pool.release(k)
             } else {
-                bmp?.recycle()
-                obj.attach(k)
+                bmp?.let(recycle)
+                if (!obj.attach(k)) missed += k
             }
         }
+        return missed
     }
 }
