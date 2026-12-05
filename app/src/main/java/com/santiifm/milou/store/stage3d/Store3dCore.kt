@@ -1,0 +1,152 @@
+package com.santiifm.milou.store.stage3d
+
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import com.google.android.filament.Engine
+import com.google.android.filament.MaterialInstance
+import com.google.android.filament.Texture
+import com.google.android.filament.TextureSampler
+import com.google.android.filament.gltfio.Gltfio
+import com.google.android.filament.gltfio.MaterialProvider
+import com.google.android.filament.gltfio.UbershaderProvider
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/**
+ * Retro Store's 3D: the one Filament [Engine] of the process, shared by both screens (the activity's surface on the
+ * top display, the Presentation's on the bottom one) and by every object on them. Main thread only: the Engine is
+ * not thread-safe, and both windows' surface callbacks and the Choreographer's frames arrive there anyway.
+ *
+ * [acquire] it in onCreate and [release] it in onDestroy; the last release destroys it a main-loop turn later, so an
+ * activity recreated for a configuration change keeps it (see [SharedInstance]).
+ *
+ * Materials come from gltfio's precompiled ubershader archive (inside libgltfio-jni.so), so the build needs no host
+ * material compiler. Their inputs: baseColorFactor (linear RGBA), baseColorMap, metallicFactor, roughnessFactor,
+ * clearCoatFactor, clearCoatRoughnessFactor, emissiveFactor, reflectance; vertex colours multiply the base colour.
+ * They have no custom shader logic: the kit's effects are geometry, vertex colours and generated textures.
+ */
+class Store3dCore private constructor(val engine: Engine) {
+
+    private val ubershaders = UbershaderProvider(engine)
+    private val uvMap = IntArray(8).also { it[0] = 1 } // glTF UV set 0 -> Filament UV0
+
+    /** Trilinear and anisotropic: spines and backs are seen at grazing angles on the shelves. */
+    val printSampler = TextureSampler(
+        TextureSampler.MinFilter.LINEAR_MIPMAP_LINEAR,
+        TextureSampler.MagFilter.LINEAR,
+        TextureSampler.WrapMode.CLAMP_TO_EDGE,
+    ).apply { anisotropy = 8f }
+
+    /** Every print on the GPU, both screens together. */
+    val prints = TexturePool<PrintKey, Texture>(destroy = { engine.destroyTexture(it) })
+
+    /** 1 x 1 white: what a print's slot shows (times the slot's colour) until the print arrives. */
+    val white: Texture = Texture.Builder().width(1).height(1).levels(1)
+        .sampler(Texture.Sampler.SAMPLER_2D).format(Texture.InternalFormat.RGBA8).build(engine).also {
+            val px = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder()).put(byteArrayOf(-1, -1, -1, -1))
+            px.flip()
+            it.setImage(engine, 0, Texture.PixelBufferDescriptor(px, Texture.Format.RGBA, Texture.Type.UBYTE))
+        }
+
+    private var shadowTexture: Texture? = null
+
+    /** The soft contact shadow every object lies on (one texture for all). */
+    val contactShadow: Texture
+        get() = shadowTexture ?: PrintShop.upload(this, PrintShop.contactShadow(), recycle = true).also { shadowTexture = it }
+
+    /** Material variants the archive didn't have, which fell back to a simpler one (the viewer lists them). */
+    val missingVariants = LinkedHashSet<String>()
+
+    /** The surface finishes of the kit's objects. */
+    enum class Finish {
+        /** Paper labels and prints. */
+        MATTE_PRINT,
+        /** A print under a clear plastic sleeve (keep case covers and spines): clear coat. */
+        GLOSSY_SLEEVE,
+        /** Shell plastic. */
+        PLASTIC,
+        /** A disc's data side: metallic, nearly a mirror. */
+        DISC_DATA,
+        /** Unlit and blended: contact shadows, focus rings, veils. */
+        UNLIT_FADE,
+    }
+
+    /**
+     * A material instance of a [finish], textured with [texture] or plain [rgba] (linear). Instances are cheap (a
+     * uniform block); textures are shared between instances and screens. The caller destroys the instance.
+     */
+    fun material(finish: Finish, texture: Texture?, rgba: FloatArray = WHITE): MaterialInstance {
+        val key = key(finish, texture != null, clearCoat = finish == Finish.GLOSSY_SLEEVE)
+        val mi = ubershaders.createMaterialInstance(key, uvMap, finish.name, null)
+            ?: run {
+                // Not in the archive: the same finish without its clear coat, and say so.
+                missingVariants += "${finish.name}${if (texture != null) "+texture" else ""}"
+                Log.w(TAG, "No ubershader for $finish (texture: ${texture != null}); using one without clear coat")
+                ubershaders.createMaterialInstance(key(finish, texture != null, clearCoat = false), uvMap, finish.name, null)
+            }
+            ?: error("No ubershader for $finish")
+        mi.setParameter("baseColorFactor", rgba[0], rgba[1], rgba[2], rgba[3])
+        if (texture != null) mi.setParameter("baseColorMap", texture, printSampler)
+        if (finish != Finish.UNLIT_FADE) {
+            val (metal, rough) = when (finish) {
+                Finish.MATTE_PRINT -> 0f to 0.62f
+                Finish.GLOSSY_SLEEVE -> 0f to 0.45f // the paper insert under the sleeve
+                Finish.PLASTIC -> 0f to 0.38f
+                Finish.DISC_DATA -> 1f to 0.16f
+                Finish.UNLIT_FADE -> 0f to 1f
+            }
+            mi.setParameter("metallicFactor", metal)
+            mi.setParameter("roughnessFactor", rough)
+            mi.setParameter("reflectance", 0.5f)
+            if (finish == Finish.GLOSSY_SLEEVE) {
+                mi.setParameter("clearCoatFactor", 1f) // the clear plastic sleeve over the print
+                mi.setParameter("clearCoatRoughnessFactor", 0.08f)
+            }
+        }
+        return mi
+    }
+
+    private fun key(finish: Finish, textured: Boolean, clearCoat: Boolean) = MaterialProvider.MaterialKey().apply {
+        hasBaseColorTexture = textured
+        baseColorUV = 0
+        hasVertexColors = true
+        hasClearCoat = clearCoat
+        if (finish == Finish.UNLIT_FADE) { unlit = true; alphaMode = ALPHA_BLEND }
+    }
+
+    private fun destroy() {
+        prints.clear()
+        engine.destroyTexture(white)
+        shadowTexture?.let { engine.destroyTexture(it) }
+        ubershaders.destroyMaterials()
+        ubershaders.destroy()
+        engine.destroy()
+    }
+
+    companion object {
+        private const val TAG = "Store3d"
+        private const val ALPHA_BLEND = 2 // glTF BLEND, FADE in the ubershader archive
+        val WHITE = floatArrayOf(1f, 1f, 1f, 1f)
+
+        private val main by lazy { Handler(Looper.getMainLooper()) }
+
+        private val shared = SharedInstance(
+            create = {
+                Gltfio.init() // loads libgltfio-jni, which loads libfilament-jni
+                Store3dCore(Engine.create(Engine.Backend.OPENGL))
+            },
+            destroy = { it.destroy() },
+            post = { main.post(it) },
+            cancel = { main.removeCallbacks(it) },
+        )
+
+        /** The engine, made on first use. Main thread only; pair with [release]. */
+        fun acquire(): Store3dCore = shared.acquire()
+
+        fun release() = shared.release()
+
+        /** Mipmapped prints: sampled by shaders, uploaded by the CPU, mipmaps generated on the GPU. */
+        val PRINT_USAGE = Texture.Usage.DEFAULT or Texture.Usage.GEN_MIPMAPPABLE
+    }
+}

@@ -43,4 +43,10 @@ dependencies {
     // Above room-testing, so that other tracks' additions at the end of this block merge without a conflict.
     "testImplementation"("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
     "testImplementation"("androidx.room:room-testing:2.8.4")
+
+    // Retro Store's 3D objects (store/stage3d): Filament, and gltfio for its precompiled ubershader materials (so the
+    // build needs no host material compiler). Pinned: 1.76.0 and later require compileSdk 37 and pull kotlin-stdlib
+    // 2.4. Filament is native: JVM tests never load it (the kit's geometry, motion and camera maths are plain Kotlin).
+    "implementation"("com.google.android.filament:filament-android:1.75.1")
+    "implementation"("com.google.android.filament:gltfio-android:1.75.1")
 }
