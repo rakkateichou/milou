@@ -13,7 +13,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 
@@ -106,7 +108,13 @@ class DownloadQueue(
     /** The catalog file of a download in the list. */
     fun file(key: DownloadKey): DownloadableFileEntity? = files[key]
 
-    fun isCancelled(key: DownloadKey) = running[key]?.job?.isCancelled == true
+    /**
+     * For a download's work, between blocking reads: whether this download was stopped. Only the run that was stopped
+     * sees it, not one started again since. (DownloadService used to look the download up by name after Stop had
+     * taken it off the running ones, so it never saw it: a stopped HTTP download read on to the end of the file,
+     * holding its permit, so the downloads waiting behind it waited for that too.)
+     */
+    suspend fun isStopped(): Boolean = !currentCoroutineContext().isActive
 
     /**
      * Queues [file] and runs [work] when its turn comes. A finished, failed or stopped entry for it is replaced.

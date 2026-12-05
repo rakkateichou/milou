@@ -300,7 +300,7 @@ class DownloadService @Inject constructor(
                     streamWithProgress(input, out, file, speedLimit, contentLength)
                 }
             }
-            if (queue.isCancelled(DownloadKey.of(file))) return
+            if (queue.isStopped()) return
             installIntoLibrary(file, target)
         } finally {
             speedLimitJob.cancel()
@@ -371,9 +371,10 @@ class DownloadService @Inject constructor(
         while (true) {
             val bytesRead = input.read(buffer)
             if (bytesRead == -1) break
-            if (queue.isCancelled(DownloadKey.of(file))) {
+            if (queue.isStopped()) {
                 updateStatus(file, DownloadStatus.STOPPED)
-                return
+                // Milou r: not a normal return, or the half file would be taken for the whole one.
+                throw kotlinx.coroutines.CancellationException("Stopped")
             }
 
             output.write(buffer, 0, bytesRead)

@@ -2,7 +2,11 @@ package com.santiifm.milou.data.service
 
 import com.santiifm.milou.data.model.DownloadStatus
 import com.santiifm.milou.ui.companion.activeCount
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -11,6 +15,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 
 /**
  * The queue DownloadService delegates to. A download used to be DOWNLOADING at 0 % from the moment it was started,
@@ -157,6 +165,35 @@ class DownloadQueueTest {
         startDelayPasses()
         assertEquals(DownloadStatus.DOWNLOADING, s.tracker.entryOf(a).status)
         assertEquals(listOf(DownloadKey.of(a), DownloadKey.of(a)), s.downloads.ran)
+    }
+
+    @Test
+    fun `a stopped download's work sees it between blocking reads, and the next run of it doesn't`() {
+        // Real threads: the work blocks the way an HTTP read does, without suspending.
+        val executor = Executors.newFixedThreadPool(2)
+        val scope = CoroutineScope(executor.asCoroutineDispatcher() + SupervisorJob())
+        try {
+            val queue = DownloadQueue(DownloadProgressTracker(), FakeQueueStore(), scope, startDelayMs = 0, limit = 1, log = {})
+            val a = catalogFile("A")
+            val reading = CountDownLatch(1)
+            val readEnds = CountDownLatch(1)
+            val seen = LinkedBlockingQueue<Boolean>()
+            queue.start(a, DownloadQueue.Work {
+                reading.countDown()
+                readEnds.await()
+                seen.put(queue.isStopped())
+            })
+            assertTrue(reading.await(5, TimeUnit.SECONDS))
+            queue.cancel(DownloadKey.of(a))
+            readEnds.countDown()
+            assertEquals("the stopped run sees it", true, seen.poll(5, TimeUnit.SECONDS))
+
+            assertTrue(queue.start(a, DownloadQueue.Work { seen.put(queue.isStopped()) }))
+            assertEquals("started again: not stopped", false, seen.poll(5, TimeUnit.SECONDS))
+        } finally {
+            scope.cancel()
+            executor.shutdownNow()
+        }
     }
 
     @Test
